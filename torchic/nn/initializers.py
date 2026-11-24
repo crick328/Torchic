@@ -28,11 +28,12 @@ def calculate_gain(act_funct: str) -> float:
     return gain
 
 
-def normal(size: tuple, mean: float = 0, std: float = 0.02):
+# OCIO: se cambi firma, devi anche cambiare come la chiama Linear!
+def normal(n_input, n_output, mean: float = 0, std: float = 0.02):
     '''
     Gaussian distribution with default parameters for a Embedding matrix.
     '''
-    return Tensor(np.random.normal(mean, std, size), requires_grad=True)
+    return Tensor(np.random.normal(mean, std, (n_input, n_output)), requires_grad=True)
 
 
 # Chiamata anche Glorot initialization, in quanto l'autore si chiama Xavier Glorot

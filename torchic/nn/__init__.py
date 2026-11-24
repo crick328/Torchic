@@ -5,7 +5,7 @@ from torchic.nn.initializers import naive_init, naive_init_v2, calculate_gain, x
 from torchic.nn.loss import LossFunction, MSELoss, CrossEntropyLoss
 from torchic.nn.layers.linears import Linear, Embedding, Dropout
 from torchic.nn.models.sequential import Sequential
-from torchic.nn.optim import SGD, AdamV3
+from torchic.nn.optim import SGD, AdamV3, AdamV5, Adam8bit, Optimizer
 from torchic.nn.module import Module, ModuleList
 from torchic.nn.models.sequential import Sequential
 from torchic.nn.models.transformer import *

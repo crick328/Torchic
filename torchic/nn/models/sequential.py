@@ -56,7 +56,8 @@ class Sequential:
     # chiamato in save() per salvare i parametri
     def state_dict(self) -> dict:
         '''
-        Returns the state of the trainable params.
+        Returns the state of the trainable params. Uses Module.state_dict()
+        to build the output.
         
         Example::
 
@@ -77,9 +78,6 @@ class Sequential:
 
         for name, layer in self.__dict__.items():
             if isinstance(layer, Module):
-                #print(list(layer.state_dict(name))[0])
-                #for key, value in layer.state_dict(name):
-                    #model_state[key] = value
                 # unisco i dizionari
                 model_state |= layer.state_dict(name)
         return model_state
@@ -124,7 +122,8 @@ class Sequential:
             output += f"  ({name}): " + Module._build_fstring(layer, 2)
         return output + ")"
 
-    # chiamato in save() nei metadata
+    # chiamato in save() nei metadata per ricreare un modello non inizializzato
+    # (al quale bisogna eventualmente caricare i pesi salvati nello state dict)
     def __repr__(self):
         output = f"nn.{self.__class__.__name__}(\n"
         for layer in self:

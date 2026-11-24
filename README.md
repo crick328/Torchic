@@ -11,6 +11,7 @@ Torchic is a Deep Learning framework written in Python. It uses **NumPy** (for C
     - [Creating a Tensor](#creating-a-tensor)
     - [Tensor operations and autograd](#tensor-operations-and-autograd)
     - [Building a Neural Network](#building-a-neural-network)
+    - [AMP](#amp)
   - [Performance](#performance)
   - [Acknowledgements](#acknowledgements)
 
@@ -141,9 +142,11 @@ preview_safetensor("test_model.safetensors")
 #    linear2.weights (100, 10)       float64 
 load_architecture("test_model")
 ```
-A complete example of training loop can be seen in [test_train_MNIST.py](./testV2/test_train_MNIST.py).
+A complete example of training loop can be seen in [test_train_MNIST.py](./examples/test_train_MNIST.py).
 
 
+### AMP
+To be written (and maybe add cosnet gif example somewhere?)
 
 
 ## Performance

@@ -160,7 +160,6 @@ class Module(metaclass=ForceSlots):
         return instance
 
     def __repr__(self):
-        class_name = self.__class__.__name__
         # Non esce ModuleList,ma il wrapper
         args, kwargs = self._init_params
         # oggetto Signature contenente tutti i parametri degli init
@@ -194,7 +193,7 @@ class Module(metaclass=ForceSlots):
                     param_strs.append(f"{arg_name}={default_value.default!r}")
         
         formatted_params = ", ".join(param_strs)
-        return f"nn.{class_name}({formatted_params})"
+        return f"nn.{self.__class__.__name__}({formatted_params})"
 
     def __call__(self, *args, **kwargs):
         raise NotImplementedError

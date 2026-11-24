@@ -286,9 +286,15 @@ class MultiHeadAttention(Module):
             # NOTE: PyTorch fa semplicemente mask*float("-inf") e altro
             # NOTE: torch semplicemente accetta entrambe le maschere. Per una
             # usa masked_fill_(), per l'altra += float_mask
-            attn_weights = attn_weights.masked_fill_(mask==False, float('-inf'))
+            # NOTE: questa mi ha causato
+            # activations.py:89: RuntimeWarning: invalid value encountered in
+            # subtract: shiftx = x.data - x.data.max(axis=self.dim, keepdims=True)
+            #attn_weights = attn_weights.masked_fill_(mask==False, float('-inf'))
+            # semplicemente parrebbe che -inf causa piu' errori perche',
+            # matematicamente, certe ops non sono definite (-inf +inf, ecc.)
             # ho usato questo per il training del 20/12
-            #attn_weights = attn_weights.masked_fill(mask==False, -1e9)
+            # NOTE: per float16 ci vuole -1e4
+            attn_weights = attn_weights.masked_fill(mask==False, -1e9)
 
         # softmax solo sull'ultima dimensione
         # (batch x head_num x seq_len x seq_len)

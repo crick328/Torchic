@@ -10,23 +10,22 @@ from torchic.data.dataloaders.base_classes import Dataset
 from LLM.data.SG_dataloader import CausalLMDataLoader
 
 from tokenizers import Tokenizer # pip install tokenizers
+from settings import get_settings
 
-SEED = 39
-# questi andrebbero scritti su un file in modo da avere le stesse
-# stringhe da file diversi
-DATASET_PATH = f"LLM/data/dataset/SG_ready"
-TOK_PATH = f"LLM/tok.json"
+
+
+SETTINGS = get_settings()
 
 
 
 # ==== Gestione di dataset e dataloader ====
 
-tokenizer = Tokenizer.from_file(TOK_PATH)
+tokenizer = Tokenizer.from_file(SETTINGS["tok_path"])
 
 # carico in memoria il ds pre-tokenizzato. E' un DatasetDict (HFArrow format)
 # dove ogni riga rappresenta una scena (dizionario) con
 # dict_keys(['game', 'scene', 'input_ids'])
-dataset = load_from_disk(DATASET_PATH)
+dataset = load_from_disk(SETTINGS["dataset_path"])
 print(f"Colonne del DatasetDict: {dataset['train'][1].keys()}")
 
 max_seq_len = 0
@@ -50,13 +49,12 @@ print("Sequenza massima:", max_seq_len)
 print("Indice scena:", max_index)
 print("Scena:", dataset['train'][max_index]["scene"])
 # minchia, e dove me la metto una frase lunga 16k tokens?
-exit()
 
 
 # ha uno split unico dummy/default; ne faccio uno vero
 dataset = dataset["train"].train_test_split(
     test_size=0.08,
-    seed=SEED
+    seed=SETTINGS["seed"]
 )
 train = Dataset(dataset['train'])
 test = Dataset(dataset['test'])
@@ -76,6 +74,11 @@ print(
     .field("input_ids")
     .type.value_type
 )'''
+
+
+
+
+
 from torchic import int32, int64
 for batch in train_dataloader:
     print(batch)

@@ -5,6 +5,9 @@ from torchic.settings import CUPY_AVAILABLE
 if CUPY_AVAILABLE:
     import cupy as cp
 
+# NOTE: alcune di queste funzioni, teoricamente, necessitano di backward,
+# ma al momento non le hanno e non sono previste. Tieni a mente che
+# non puoi usarle dentro ai modelli
 
 # zeros
 # random.rand
@@ -29,17 +32,22 @@ def rand(shape: tuple, requires_grad=False, device=None, dtype=None):
 def randint(shape: tuple, low: int=0, high: int=100, requires_grad=False, device=None, dtype=None):
     return Tensor(np.random.randint(low=low, high=high, size=shape), requires_grad=requires_grad, device=device, dtype=dtype)
 
+
 def zeros(shape: tuple, requires_grad=False, device=None, dtype=None):
     return Tensor(np.zeros(shape), requires_grad=requires_grad, device=device, dtype=dtype)
 
-def zeros_like(tensor: Tensor, requires_grad=False, device=None, dtype=None):
-    return Tensor(tensor._device.zeros(tensor.shape()), requires_grad=requires_grad, device=device, dtype=dtype)
+def zeros_like(x: Tensor, requires_grad=False, device=None, dtype=None):
+    return Tensor(x._device.zeros(x.shape()), requires_grad=requires_grad, device=device, dtype=dtype)
 
 def ones(shape: tuple, requires_grad=False, device=None, dtype=None):
     return Tensor(np.ones(shape), requires_grad=requires_grad, device=device, dtype=dtype)
 
+def ones_like(x: Tensor, requires_grad=False, device=None, dtype=None):
+    return Tensor(x._device.ones(x.shape()), requires_grad=requires_grad, device=device, dtype=dtype)
+
 def arange(start: int|float, stop: int|float, step: int=1, requires_grad=False, device=None, dtype=None):
     return Tensor(np.arange(start=start, stop=stop, step=step), requires_grad=requires_grad, device=device, dtype=dtype)
+
 
 def log(x, requires_grad=False, device=None, dtype=None):
     return Tensor(np.log(x), requires_grad=requires_grad, device=device, dtype=dtype)
@@ -50,6 +58,7 @@ def sin(x, requires_grad=False, device=None, dtype=None):
 def cos(x, requires_grad=False, device=None, dtype=None):
     return Tensor(np.cos(x), requires_grad=requires_grad, device=device, dtype=dtype)
 
+# non so se mi piace che fill_value sia un tensor... Piuttosto cheidi il backend
 def full(shape: tuple, fill_value: Tensor, requires_grad=False, device=None, dtype=None):
     backend = fill_value._device
     return Tensor(backend.full(shape, fill_value.data, dtype=dtype), requires_grad=requires_grad, device=device, dtype=dtype)
@@ -57,12 +66,27 @@ def full(shape: tuple, fill_value: Tensor, requires_grad=False, device=None, dty
 
 # ===== Functions that works on existing tensors =====
 
-def max(tensor, dim=None) -> tuple[Tensor, int]:
+# NOTE: teoricamente tutta questa roba dovrebbe ricevere una backward...
+# Le usi solo come helpers appunto, quindi ok, ma tienilo a mente!
+def tril(x: Tensor, diag: int=0):
+    '''
+    Returns `x` as a lower triangle matrix, so with zeros above the diagonal,
+    with same dtype and on same device.
+
+    Args:
+        - x (Tensor): input to transform in tril
+        - diag (int): position of the diagonal above which all elems
+            will be zero. `diag < 0` is below the main one, `diag > 0` above.
+
+    '''
+    return Tensor(np.tril(x.data, diag), x.requires_grad, x.device, x.dtype)
+
+def max(x: Tensor, dim=None) -> tuple[Tensor, int]:
     '''
     Returns a tuple containing the max value on dim and it's index aving same dims
     as the given tensor
     '''
-    return Tensor(tensor._device.max(tensor.data, dim)), tensor._device.argmax(tensor.data, dim)
+    return Tensor(x._device.max(x.data, dim)), x._device.argmax(x.data, dim)
 
 def cat(tensor_list: list[Tensor], dim: int=0, device=None, dtype=None) -> Tensor:
     #backend = tensor_list[0]._device

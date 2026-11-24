@@ -31,11 +31,15 @@ class CausalLMDataLoader(DataLoader):
             input_ids_pad[i, :len(seq)] = seq
 
         # creo la maschera in modo tale che i pad non partecipino all'attention
-        attention_mask = (input_ids_pad != self.pad_token_id)
+        # True = posizione consentita
+        pad_mask = (input_ids_pad != self.pad_token_id)
 
+        # manca la causal mask, ma e' identica per tutti e non avrebbe senso
+        # crearla qui ogni volta. L'ho integrata direttamente nel modello
         return {
             'input_ids': input_ids_pad,
-            'attention_mask': attention_mask,
+            # (seq, seq), broadcast in forward per risparmiare memoria
+            'pad_mask': pad_mask,
             # per debug... Non si sa mai
             'game': batch_dict.get('game', None),
             'scene': batch_dict.get('scene', None)

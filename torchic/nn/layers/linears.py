@@ -5,6 +5,7 @@ from torchic.nn.module import Module
 from torchic.tools.helpers import zeros
 from torchic.autograd.grad_context import no_grad
 from torchic.amp.amp_stability import autocast_operation
+from torchic.nn.initializers import normal
 
 
 # Linear Layer (corrisponde al Dense layer di Tensorflow se quest'ultimo è settato con activation=None)
@@ -87,9 +88,9 @@ class Embedding(Linear):
     # Si, usa quelli di linear, ma quindi ha slots non usati!
     __slots__ = ("weights",)
 
-    def __init__(self, vocab_size: int, embedding_size: int, *args, **kwargs):
+    def __init__(self, vocab_size: int, embedding_size: int, _init_funct=normal, **_init_kwargs):
         # questa matrix pare che giovi sempre dell'init della Xavier norm
-        super().__init__(vocab_size, embedding_size, False, *args, **kwargs)
+        super().__init__(vocab_size, embedding_size, False, _init_funct, **_init_kwargs)
     
     def __call__(self, x: Tensor) -> Tensor:
         # NOTE: potrei usaree torch.no_grad(), ma ha solo piu' overhead.

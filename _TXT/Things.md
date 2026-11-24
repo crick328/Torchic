@@ -18,19 +18,17 @@ Tra l'altro, questa cosa del rifare il training era partita perche' dovevi
 testare l'impatto di AMP, lol... Mettilo nel nuovo codice di training. E metti dei plot per vedere le distrib. del dataset
 
 Cose a cui stavo lavorando:
-- bisogna pretokenizzare tutto il corpus (ma fare le maschere dinamiche solo
-  durante il batching)
+
+- **bisogna supportare le operazioni base tra Tensor e scalari!** E
+  gia' che ci sei approfittane per scrivere i relativi test
+  Ah ora ricordo, non mi e' mai servito per training (faccio
+  l'operazione direttamente sul .data) e quindi non l'ho mai fatto
 - alcuni commenti sono ridondanti... Toglili
 
 (questi decadono con la riscrittura per LLM)
 - scrivi eval transformer multi-batch
 - ricapisci e **commenta** il codice di training del Transformer + funzioni
   ausiliarie
-- i dataset/dataloader del transformer vanno migliorati. Tokenizzi
-  ogni volta che fai __getitem__ e non sfrutti per niente la parallelizzazione
-  (come era prima con MNIST dataset). <strike>Tra l'altro, ha senso mantenere il
-  supporto per Kaggle? Penso che tutto possa essere convertito in un HFdataset
-  e conviene perche' e' scritto bene (meglio che lavorare con Pandas alla buona)</strike>
 - (AMP test) riscrittura da fresco di Train Transformer V2 (metti amp, rifai il training loop definito da Jamil che non me gusta, metti le funzioni di supporto a parte)
 - l'inference non va perche' non sposta i params su cuda... Forse e' vecchio
 
@@ -40,7 +38,6 @@ Cose a cui stavo lavorando:
 - refine Dataset and Dataloader... They were written frenetically in order
   to do the very first Transformer training, but they can't stay like this
 - AMP (https://docs.pytorch.org/docs/2.12/amp.html#module-torch.amp)
-- <strike>In-place Ops (for performance and memory). Masked_fill and some activations can also be made in-place</strike>
 - kernel fusion (pare basti un decoratore e una funzione che usa solo roba cupy, stile jit). Non so se la differenza e' apprezzabile, prova prima a misurare le differenze sulla sigmoid
 - convertire test nei file in pytests
 - fare test di controllo/confronto su ReLU inplace (preferirei farlo con le
@@ -70,8 +67,8 @@ NOTE:
 # Optimizations
 ## Memory
 - Implement **gradient checkpointing**, a technique that saves memory by partially computing on the go some operation of the forward pass instead of saving it;
-- Implement **weight tying**: use the same embedding matrix for input and output
-- **Change the optimizer**: Adam occupies a lot of space with his momentum vectors. Try Lion or Adam8bit
+- <strike>Implement **weight tying**: use the same embedding matrix for input and output</strike>
+- <strike>**Change the optimizer**: Adam occupies a lot of space with his momentum vectors. Try Lion or Adam8bit</strike>
 - Implement **quantization**
 - Implement an **occupied memory estimator**
 - Implement **Mixed Precision Training (AMP)**
@@ -235,3 +232,10 @@ Tornando al _tuo_ AMP, per ora potrebbe pure funzionare: gli input sono castati 
   memoria perche' non usa la tua (brutta) matrice OHE (ma sei matto?!). Hai anche un comportamento indefinito nell'index (che pero' sembra non avere impatto...)</strike>
 - <strike>refine Dataset and Dataloader... They were written frenetically in order
   to do the very first Transformer training, but they can't stay like this</strike>
+- <strike>i dataset/dataloader del transformer vanno migliorati. Tokenizzi
+  ogni volta che fai __getitem__ e non sfrutti per niente la parallelizzazione
+  (come era prima con MNIST dataset). Tra l'altro, ha senso mantenere il
+  supporto per Kaggle? Penso che tutto possa essere convertito in un HFdataset
+  e conviene perche' e' scritto bene (meglio che lavorare con Pandas alla buona)</strike>
+- <strike>bisogna pretokenizzare tutto il corpus (ma fare le maschere dinamiche solo durante il batching)</strike>
+- <strike>In-place Ops (for performance and memory). Masked_fill and some activations can also be made in-place</strike>
