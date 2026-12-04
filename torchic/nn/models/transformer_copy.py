@@ -141,8 +141,8 @@ class PositionalEncoding(Module):
         denominator = (arange(0, d_model, 2) * -(log(10000) / Tensor(d_model))).exp() # (d_model / 2)
         # (l'index strano sta dicendo di ignorare il n° di righe e operare a partire
         # dalla colonna 0, operando ogni due colonne, quindi una si e una no)
-        self.pe_matrix[:, 0::2] = sin(position.data * denominator.data).data
-        self.pe_matrix[:, 1::2] = cos(position.data * denominator.data).data
+        self.pe_matrix[:, 0::2] = sin(position._data * denominator._data)._data
+        self.pe_matrix[:, 1::2] = cos(position._data * denominator._data)._data
 
         # equivalente ad unsqueeze di PyTorch. passo da [[a,b], [c,d]] a [ [[a,b], [c,d]] ],
         # passo da dim (seq_len x d_model) a (1 x seq_len x d_model) in modo
@@ -156,7 +156,7 @@ class PositionalEncoding(Module):
         # l'indexing di pe_matrix dice di sommare x e la matrice fino alla lunghezza
         # della seconda dimensione di x. In questo modo, supporto anche il
         # padding dinamico
-        x = x + self.pe_matrix[:, :x.data.shape[1], :]
+        x = x + self.pe_matrix[:, :x._data.shape[1], :]
         return self.dropout(x)
 
     
@@ -353,7 +353,7 @@ class MultiHeadAttention(Module):
                 # self-attention
                 qkv = self.qkv_layer(q)
                 # (batch x seq_len x 3*d_model) -> (batch x head_num x seq_len x 3*head_dim)
-                batch, seq_len = qkv.data.shape[0], qkv.data.shape[1]
+                batch, seq_len = qkv._data.shape[0], qkv._data.shape[1]
 
                 # separo il qkv e faccio anche il passaggio da d_model a sottovettori
                 # (batch, seq_len, 3*d_model) -> (batch, seq_len, 3, head_num, head_dim)
@@ -385,7 +385,7 @@ class MultiHeadAttention(Module):
                     kv = v.matmul(W_kv)
 
                 # prendo le prime due dimensioni
-                batch, seq_len_kv = kv.data.shape[0], kv.data.shape[1]
+                batch, seq_len_kv = kv._data.shape[0], kv._data.shape[1]
                 # (batch, seq_len, 2*d_model) -> (batch, seq_len, 2, head_num, head_dim)
                 kv = kv.view(batch, seq_len_kv, 2, self.head_num, self.head_dim)
                 # (batch, seq_len, 2, head_num, head_dim) -> (2, batch, head_num, seq_len, head_dim)
@@ -454,7 +454,7 @@ class MultiHeadAttention(Module):
         # le reference by . sono nemiche delle performance e i metodi
         # performano meglio se usano variabili dichiarate al loro interno.
         # E' una doppia ottimizzazione e il codice diventa molto piu' chiaro!
-        batch_size, seq_len, _d_model = tensor.data.shape
+        batch_size, seq_len, _d_model = tensor._data.shape
         # d_tensor e' head_dim
         
         return tensor.view(batch_size, seq_len, self.head_num, self.head_dim).transpose(1, 2).contiguous()
@@ -466,8 +466,8 @@ class MultiHeadAttention(Module):
         :param tensor: [batch_size, head_num, seq_len, head_dim]
         :return: [batch_size, seq_len, d_model]
         """
-        #batch_size, head_num, seq_len, head_dim = tensor.data.shape
-        batch_size, seq_len = tensor.data.shape[0], tensor.data.shape[2]
+        #batch_size, head_num, seq_len, head_dim = tensor._data.shape
+        batch_size, seq_len = tensor._data.shape[0], tensor._data.shape[2]
         #d_model = head_num * head_dim
         #print(tensor.shape(), batch_size, seq_len)
 

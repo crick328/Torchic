@@ -24,7 +24,7 @@ def greedy_decode(model, source, source_mask, tokenizer_tgt, max_len, use_dec_ma
     # iterazione dal decoder. La batch_size e' 1 per definizione, mentre
     # la seq_len e' la dimensione in cui aggiungo tokens
     decoder_input = Tensor([[sos_idx]])
-    #decoder_input.data = Tensor._to_dtype(decoder_input.data, source.dtype)
+    #decoder_input._data = Tensor._to_dtype(decoder_input._data, source.dtype)
     decoder_input = decoder_input.to(source.dtype)
 
     # do-while
@@ -33,7 +33,7 @@ def greedy_decode(model, source, source_mask, tokenizer_tgt, max_len, use_dec_ma
         # token "futuri" (senza mask, )
         if use_dec_mask:
             decoder_mask = Tensor(causal_mask(decoder_input, 1))
-            #decoder_mask.data = Tensor._to_dtype(decoder_mask.data, source_mask.dtype)
+            #decoder_mask._data = Tensor._to_dtype(decoder_mask._data, source_mask.dtype)
             decoder_mask = decoder_mask.to(source_mask.dtype)
         else:
             decoder_mask = None
@@ -58,7 +58,7 @@ def greedy_decode(model, source, source_mask, tokenizer_tgt, max_len, use_dec_ma
 
     raw_output = cat(logits_history, dim=0)
     # rimuovo la dimension della batch_size
-    #print(f"DECODER IN: {decoder_input.data}, {decoder_input.shape()}")
+    #print(f"DECODER IN: {decoder_input._data}, {decoder_input.shape()}")
     return decoder_input.squeeze(0), raw_output
 
 

@@ -114,7 +114,7 @@ def check_gradient(operation: Callable, inputs: tuple[Tensor, ...], eps=1e-6, to
             approx_grad = tensor._device.zeros(tensor.shape(), dtype=np.float64)
 
             # bisogna perturbare un singolo ingresso alla volta
-            with tensor._device.nditer(tensor.data, flags=['multi_index'], op_flags=['readwrite']) as it:
+            with tensor._device.nditer(tensor._data, flags=['multi_index'], op_flags=['readwrite']) as it:
                 for x in it:
                     # applico le perturbazioni
                     x[...] += eps
@@ -124,7 +124,7 @@ def check_gradient(operation: Callable, inputs: tuple[Tensor, ...], eps=1e-6, to
 
                     # rapporto incrementale centrato:
                     # ∂f/∂θₙ = ( f(x)_θₙ⁺ - f(x)_θₙ⁻ ) / 2*eps
-                    delta = (out1 - out2).data
+                    delta = (out1 - out2)._data
                     #approx_grad.append( delta / (2 * eps) )
                     approx_grad[it.multi_index] = delta / (2 * eps)
                     x[...] += eps  # ripristino il valore originale

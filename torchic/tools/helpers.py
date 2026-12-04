@@ -61,7 +61,7 @@ def cos(x, requires_grad=False, device=None, dtype=None):
 # non so se mi piace che fill_value sia un tensor... Piuttosto cheidi il backend
 def full(shape: tuple, fill_value: Tensor, requires_grad=False, device=None, dtype=None):
     backend = fill_value._device
-    return Tensor(backend.full(shape, fill_value.data, dtype=dtype), requires_grad=requires_grad, device=device, dtype=dtype)
+    return Tensor(backend.full(shape, fill_value._data, dtype=dtype), requires_grad=requires_grad, device=device, dtype=dtype)
 
 
 # ===== Functions that works on existing tensors =====
@@ -79,21 +79,21 @@ def tril(x: Tensor, diag: int=0):
             will be zero. `diag < 0` is below the main one, `diag > 0` above.
 
     '''
-    return Tensor(np.tril(x.data, diag), x.requires_grad, x.device, x.dtype)
+    return Tensor(np.tril(x._data, diag), x.requires_grad, x.device, x.dtype)
 
 def max(x: Tensor, dim=None) -> tuple[Tensor, int]:
     '''
     Returns a tuple containing the max value on dim and it's index aving same dims
     as the given tensor
     '''
-    return Tensor(x._device.max(x.data, dim)), x._device.argmax(x.data, dim)
+    return Tensor(x._device.max(x._data, dim)), x._device.argmax(x._data, dim)
 
 def cat(tensor_list: list[Tensor], dim: int=0, device=None, dtype=None) -> Tensor:
     #backend = tensor_list[0]._device
     backend = get_current_backend()
-    #output = backend.empty([t.data for t in tensor_list], dtype=tensor_list[0].dtype)
+    #output = backend.empty([t._data for t in tensor_list], dtype=tensor_list[0].dtype)
     # alcune volte da' errore se uso le tonde per il generatore...
-    return Tensor(backend.concatenate([t.data for t in tensor_list], axis=dim), device=device, dtype=dtype)
+    return Tensor(backend.concatenate([t._data for t in tensor_list], axis=dim), device=device, dtype=dtype)
 
 # operazione che pare essere ok, ma da verificare se e' allineata
 # con PyTorch, deve avere una backward e ha i for (si puo' migliorare?)
@@ -130,7 +130,7 @@ def __chunk(tensor: Tensor, num_chunks: int, dim=0) -> list['Tensor']:
             part_size = base_size + (1 if i < extra else 0)
 
             # 2.
-            slc = [slice(None)] * tensor.data.ndim  # Placeholder per tutte le dimensioni
+            slc = [slice(None)] * tensor._data.ndim  # Placeholder per tutte le dimensioni
             slc[dim] = slice(start, start + part_size)  # Slice lungo l'asse specificato
 
             # 3. operazione vera e propria. Uso lo slice per prendere il subtensor.
@@ -178,7 +178,7 @@ def __cat(tensor_list: list[Tensor], dim: int=0, device=None, dtype=None) -> Ten
     for t in tensor_list:
         slice_ = [slice(None)] * output.ndim  # Crea uno slice per tutte le dimensioni
         slice_[dim] = slice(current_index, current_index + t.shape[dim])
-        output[tuple(slice_)] = t.data
+        output[tuple(slice_)] = t._data
         current_index += t.shape[dim]
 
     return Tensor(output, device=device, dtype=dtype)
@@ -191,8 +191,8 @@ def stack(tensor_list: list[Tensor], dim: int=0, device=None, dtype=None) -> Ten
     #return cat(tensors, device, dtype)
     backend = get_current_backend()
     #backend = tensor_list[0]._device
-    #data_list = [t.data for t in tensor_list]
-    return Tensor(backend.stack([t.data for t in tensor_list], axis=dim), device=device, dtype=dtype)
+    #data_list = [t._data for t in tensor_list]
+    return Tensor(backend.stack([t._data for t in tensor_list], axis=dim), device=device, dtype=dtype)
 
 
 def hierarchical_state_dict(state_dict):

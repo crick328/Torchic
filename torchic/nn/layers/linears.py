@@ -94,11 +94,11 @@ class Embedding(Linear):
     
     def __call__(self, x: Tensor) -> Tensor:
         # NOTE: potrei usaree torch.no_grad(), ma ha solo piu' overhead.
-        # Usando .data sono in linea con le intenzioni (non voglio backward)
+        # Usando ._data sono in linea con le intenzioni (non voglio backward)
         # e posso dare la mia
         #with no_grad():
-        #   output = self.weights[x.data]
-        output = Tensor(self.weights.data[x.data])
+        #   output = self.weights[x._data]
+        output = Tensor(self.weights._data[x._data])
 
         # NOTE: non riesco ad implementarla in modo pulito. Aggiunge
         # la grad_fn solamente se hai parents 

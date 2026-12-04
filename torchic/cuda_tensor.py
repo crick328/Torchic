@@ -28,7 +28,7 @@ ArrayType = Union[np.ndarray, Optional['cp.ndarray']]
 
 # NOTE: NON fare operazioni che modificano data in-place (senza un return di un nuovo
 # tensor) perche' altrimenti rompi la backward! Ogni tensore ha gli attributi che ruotano
-# attorno al proprio .data. Se cambi quello (anche con un banale cambio di segno) svalvoli!
+# attorno al proprio ._data. Se cambi quello (anche con un banale cambio di segno) svalvoli!
 
 # NOTE: Si puo' pensare di togliere la limitazione che i tensori possono effettuare
 # operazioni solo tra di loro. Fai che, se il tipo ricevuto non e' un tensor,
@@ -43,7 +43,7 @@ ArrayType = Union[np.ndarray, Optional['cp.ndarray']]
 # https://sphinxcontrib-napoleon.readthedocs.io/en/latest/example_google.html
 
 class Tensor:
-    __slots__ = ("data", "_requires_grad", "_device", "_is_leaf", "_grad_fn", "_grad")
+    __slots__ = ("_data", "_requires_grad", "_device", "_is_leaf", "_grad_fn", "_grad")
 
     def __init__(self, data, requires_grad: bool=False, device: str=None, dtype: np.dtype=None):
         '''
@@ -63,10 +63,9 @@ class Tensor:
                 (casted to `torch.settings.CONFIG["precision"]`).
                 Default is `None`.
         '''
-        self.data, self._device = self._fast_init(data, device, dtype)
+        self._data, self._device = self._fast_init(data, device, dtype)
         # il grad di un tensore intero non ha senso
-        #if requires_grad and self._device.issubdtype(self.data.dtype, self._device.integer):
-        if requires_grad and self.data.dtype.kind != 'f':
+        if requires_grad and self._data.dtype.kind != 'f':
             raise RuntimeError(
                 "Si puo' richiedere l'aggiornamento dei gradienti "
                 "solo per tensors con dtype float o complex."
@@ -80,6 +79,29 @@ class Tensor:
 
     # ===== PROPERTIES =====
     # nei getter spiego le property, come da docstring
+
+    @property
+    def data(self) -> ArrayType:
+        """Returns `_data`, the NumPy/CuPy array which contains
+        the tensor's data. It's the core of the class and is interally
+        accessed with ._data instead of using .data in order to avoid
+        the small unnecessary overhead caused by the property.
+
+        The setter allows for overwrites, but beware that:
+        1) operations done directly on the .data **are not
+           tracked by the autograd**, so they break the graph;
+        2) assigning an `ndarray` on a different device (e.g. doing
+           `tensor.data = np.ndarray` while the `.data` is a `cp.ndarray`) 
+           will trigger the update of `self._device` to avoid misalignments;
+        3) it's not allowed to change directly ._data while this object
+           has a gradient, or otherwise the backprop would be broken.
+
+        I could avoid the second scenario by not allowing reassignment on .data,
+        but I think it's useful to not waste an instance of Tensor. This class
+        works with dimensions, dtype and other metadata read directy from
+        ._data, so it can work even if you change it. 
+        """
+        return self._data
 
     @property
     def requires_grad(self) -> bool:
@@ -102,6 +124,19 @@ class Tensor:
         The setter methods doesn't accept any value, making this attribute not
         writable. If the user wants to change it, they can use the `.to()` method.
         """
+        # in teoria questo si puo' autofixxare... Ma forse e' meglio un
+        # RuntimeError perche' e' un problema serio (non posso piu'
+        # fare operazioni con questo tensore perche' chiamerei la
+        # libreria sbagliata) e non so quanti tensori hanno lo stesso problema
+        if not isinstance(self._data, self._device.ndarray):
+            raise RuntimeError(
+                f"Detected misalignment between ._data dtype ({type(self._data)}) "
+                f"and ._device ({'np' if self._device == np else 'cp'}). "
+                "It shouldn't be possible thanks to the guardrail on .data " \
+                "setter, so you probably have accessed ._data and reassigned " \
+                "to a ndarray on a different device (or at least I hope so). " \
+                "It was automatically re-aligned follwing data's module."
+            )
         return "cuda" if CUPY_AVAILABLE and self._device is cp else "cpu"
     
     @property
@@ -149,7 +184,7 @@ class Tensor:
     @property
     def dtype(self) -> bool:
         """Wrapper to read the dtype of data."""
-        return self.data.dtype
+        return self._data.dtype
     
     @property
     def T(self) -> 'Tensor':
@@ -163,6 +198,33 @@ class Tensor:
     
 
     # definisco i setter
+    @data.setter
+    def data(self, arr: ArrayType) -> None:
+        if not (isinstance(arr, np.ndarray) or (CUPY_AVAILABLE and isinstance(arr, cp.ndarray))):
+            raise RuntimeError(
+                "._data must be either a np.ndarray or a cp.ndarray, received "
+                f"{type(arr)} instead."
+            )
+
+        if self._grad is not None:
+            raise RuntimeError(
+                "You can't directly overwrite the .data of a tensor " \
+                "that has a gradient stored in .grad because it would " \
+                "invalidate the gradient."
+            )
+
+        # se ero su un device e ricevo un ndarray che sta su un altro
+        if not isinstance(arr, self._device.ndarray):
+            warnings.warn(
+                f"You have loaded a {type(arr)} directly "
+                "using .data on a tensor which previously was "
+                f"on {self.device}. It was allowed because grad is "
+                "None. This will cause an automatic "
+                f"realignment of ._device to {type(arr)} module."
+            )
+            self._device = np if isinstance(arr, np.ndarray) else cp
+        self._data = arr    
+
     @requires_grad.setter
     def requires_grad(self, value: bool) -> None:
         # impedisco all'utente di cambiare la flag se il tensor fa parte della backprop
@@ -248,7 +310,7 @@ class Tensor:
             case "cpu":
                 module = np
             case "dynamic":
-                # provo ad inferirlo automaticamente dal tipo di .data
+                # provo ad inferirlo automaticamente dal tipo di ._data
                 # Sarebbe carino avere questo setting di default per
                 # i tensor non leaf, ma per ora non ho trovato modo
                 module = cp if CUPY_AVAILABLE and type(data) == cp.ndarray else np
@@ -314,7 +376,7 @@ class Tensor:
         
         # ==== Avvio backprop ====
         # se self e' uno scalare
-        if self.data.size == 1:
+        if self._data.size == 1:
             # => posso calcolare il grad implicitamente
             #start_backprop(self, Tensor(1.0, device=self.device).data)
             start_backprop(self, self._device.asarray(1.0, dtype=self.dtype))
@@ -328,9 +390,9 @@ class Tensor:
                     f"gradient has to be on the same device as receiving tensor ({self.device},"
                     f"got {grad.device} instead.)"
                 )
-            if self.data.shape != grad.data.shape:
+            if self._data.shape != grad.data.shape:
                 raise RuntimeError(
-                    f"need gradient of shape {self.data.shape}, got {grad.data.shape} instead."
+                    f"need gradient of shape {self._data.shape}, got {grad.data.shape} instead."
                 )
 
             #self.grad_fn(grad.data)
@@ -338,7 +400,7 @@ class Tensor:
         else:
             raise RuntimeError(
                 f"grad can be implicitly created only for scalar outputs because is not ambiguous."
-                "Use .sum() or .mean() before calling .backward(), or give an all-ones tensor of shape {self.data.shape}."
+                "Use .sum() or .mean() before calling .backward(), or give an all-ones tensor of shape {self._data.shape}."
                 )
     
     def register_backward_if_needed(self, grad_fn_cls: back_op.BackwardFunction, *ctx: tuple) -> None:
@@ -386,7 +448,7 @@ class Tensor:
         Returns a copy of self with values clipped between
         `min_value` and `max_value`.
         '''
-        output = Tensor(self._device.clip(self.data, min_value, max_value))
+        output = Tensor(self._device.clip(self._data, min_value, max_value))
 
         output.register_backward_if_needed(back_op.ClampBackward, self, min_value, max_value)
         return output
@@ -398,7 +460,7 @@ class Tensor:
         `min_value` and `max_value`.
         '''
         self_clone = self.clone()   # x backprop
-        output = Tensor(self._device.clip(self.data, min_value, max_value, out=self.data))
+        output = Tensor(self._device.clip(self._data, min_value, max_value, out=self._data))
 
         output.register_backward_if_needed(back_op.ClampBackward, self_clone, min_value, max_value)
         return output
@@ -418,9 +480,9 @@ class Tensor:
         faster and computationally cheaper.
         '''
         # "where True, yield x, otherwise yield y"
-        output = Tensor(self._device.where(mask.data, value, self.data))
+        output = Tensor(self._device.where(mask._data, value, self._data))
 
-        output.register_backward_if_needed(back_op.MaskedFillBackward, self, mask.data)
+        output.register_backward_if_needed(back_op.MaskedFillBackward, self, mask._data)
         return output
     
     def masked_fill_(self, mask: 'Tensor', value) -> 'Tensor':
@@ -442,12 +504,12 @@ class Tensor:
         
         # "where True, yield x, otherwise yield y"
         #self.data[self._device.broadcast_to(mask.data, self.data.shape)] = value
-        self._device.copyto(self.data, value, where=mask.data)
+        self._device.copyto(self._data, value, where=mask._data)
         # unico modo. Se vuoi essere fancy puoi solo fare
         # output = self.detach(), ma ho notato che fallisce il
         # test a.data is b.data. Invece cosi' risulta True
-        output = Tensor(self.data)
-        output.register_backward_if_needed(back_op.MaskedFillBackward, self, mask.data)
+        output = Tensor(self._data)
+        output.register_backward_if_needed(back_op.MaskedFillBackward, self, mask._data)
         return output
 
 
@@ -456,23 +518,23 @@ class Tensor:
     @autocast_operation
     def matmul(self, other: 'Tensor') -> 'Tensor':
         # self: vector, other: matrix
-        output = Tensor(self.data @ other.data)
+        output = Tensor(self._data @ other._data)
         
         output.register_backward_if_needed(back_op.MatmulBackward, self, other)
         return output
     
     @autocast_operation
     def sqrt(self):
-        output = Tensor(self._device.sqrt(self.data))
+        output = Tensor(self._device.sqrt(self._data))
 
-        output.register_backward_if_needed(back_op.SqrtBackward, self, output.data)
+        output.register_backward_if_needed(back_op.SqrtBackward, self, output._data)
         return output
 
     @autocast_operation
     def exp(self):
-        output = Tensor(self._device.exp(self.data))
+        output = Tensor(self._device.exp(self._data))
 
-        output.register_backward_if_needed(back_op.ExpBackward, self, output.data)
+        output.register_backward_if_needed(back_op.ExpBackward, self, output._data)
         return output
 
     # ----- IMPLICIT MATH OPERATIONS ----- 
@@ -483,11 +545,11 @@ class Tensor:
     def __and__(self, other: 'Tensor') -> 'Tensor':
         # Nota: questa operazione non ha backward anche in
         # PyTorch perche' e' definita solo per gli int
-        return Tensor(self.data & other.data, dtype=self.dtype)
+        return Tensor(self._data & other._data, dtype=self.dtype)
 
     @autocast_operation
     def __add__(self, other: 'Tensor') -> 'Tensor':
-        output = Tensor(self.data + other.data)
+        output = Tensor(self._data + other._data)
         
         output.register_backward_if_needed(back_op.AddBackward, self, other)
         return output
@@ -499,31 +561,31 @@ class Tensor:
             raise RuntimeError()
         
         other = self._promote_to_tensor(other)
-        self.data += other.data
+        self._data += other._data
         # questo e' l'unico modo che mi viene in mente per non
         # perdere traccia di self quando ha gia' una grad_fn, ma
         # le operazioni in-place dovrebbero restituire self...
-        output = Tensor(self.data)
+        output = Tensor(self._data)
         #print(output.data is self.data) True
         output.register_backward_if_needed(back_op.AddBackward, self, other)
         return output
 
     def __sub__(self, other: 'Tensor') -> 'Tensor':
-        output = Tensor(self.data - other.data)   
+        output = Tensor(self._data - other._data)   
 
         output.register_backward_if_needed(back_op.SubBackward, self, other)
         return output
     
     def _toBeTested_rsub__(self, other) -> 'Tensor':
         other = self._promote_to_tensor(other)
-        output = Tensor(other.data - self.data)   
+        output = Tensor(other._data - self._data)   
 
         output.register_backward_if_needed(back_op.SubBackward, other, self)
         return output
 
     
     def __mul__(self, other: 'Tensor') -> 'Tensor':
-        output = Tensor(self.data * other.data)
+        output = Tensor(self._data * other._data)
 
         output.register_backward_if_needed(back_op.MulBackward, self, other)
         return output
@@ -535,30 +597,30 @@ class Tensor:
         
         other = self._promote_to_tensor(other)
         self_clone = self.clone()
-        self.data *= other.data
+        self._data *= other._data
         # questo e' l'unico modo che mi viene in mente per non
         # perdere traccia di self quando ha gia' una grad_fn, ma
         # le operazioni in-place dovrebbero restituire self...
-        output = Tensor(self.data)
+        output = Tensor(self._data)
         #print(output.data is self.data) True
         output.register_backward_if_needed(back_op.MulBackward, self_clone, other)
         return output
     
     def __truediv__(self, other: 'Tensor') -> 'Tensor':
-        output = Tensor(self.data / other.data)
+        output = Tensor(self._data / other._data)
             
         output.register_backward_if_needed(back_op.DivBackward, self, other)
         return output
     
     def __neg__(self) -> 'Tensor':
         # output = array * -1
-        output = Tensor(-self.data)
+        output = Tensor(-self._data)
 
         output.register_backward_if_needed(back_op.NegBackward, self)
         return output
     
     def __pow__(self, exponent: int) -> 'Tensor':
-        output = Tensor(self._device.power(self.data, exponent))
+        output = Tensor(self._device.power(self._data, exponent))
 
         output.register_backward_if_needed(back_op.PowBackward, self, exponent)
         return output
@@ -570,7 +632,7 @@ class Tensor:
         """
         return: sum of data as scalar Tensor object
         """
-        output = Tensor(self._device.sum(self.data, axis=dim, keepdims=keepdim))
+        output = Tensor(self._device.sum(self._data, axis=dim, keepdims=keepdim))
 
         output.register_backward_if_needed(back_op.SumBackward, self, dim, keepdim)
         return output
@@ -614,14 +676,14 @@ class Tensor:
             >>> v
                 Tensor(3.85) ()
         """
-        output = Tensor(self._device.mean(self.data, axis=dim, keepdims=keepdim))
+        output = Tensor(self._device.mean(self._data, axis=dim, keepdims=keepdim))
 
         output.register_backward_if_needed(back_op.MeanBackward, self, dim, keepdim)
         return output
     
     def var(self, dim: int=None, keepdim=False, unbiased=True):
-        mean = self.data - self.data.mean(axis=dim, keepdims=True)
-        n = self._device.size(self.data, dim)
+        mean = self._data - self._data.mean(axis=dim, keepdims=True)
+        n = self._device.size(self._data, dim)
 
         # NOTE: qua non paro il culo all'utente. Se mette cazzate ed
         # entra nell'if, puo' creare una div by zero
@@ -652,8 +714,8 @@ class Tensor:
         # devo lasciare i keepdims interni a True e non a keepdim
         # o la funzione non va quando l'utente specifica solo la dim
         # senza tenere le dim
-        numerator = self.data - self.data.mean(axis=dim, keepdims=True)
-        n = self._device.size(self.data, dim)
+        numerator = self._data - self._data.mean(axis=dim, keepdims=True)
+        n = self._device.size(self._data, dim)
 
         if unbiased:
             n -= 1
@@ -672,22 +734,22 @@ class Tensor:
     # prima cambia register_backward, poi rendilo un attributo
     def shape(self) -> tuple[int, int]:
         # (row, column)
-        return self.data.shape
+        return self._data.shape
     
     def dim(self) -> int:
         '''n° of dim (scalar 0, vector 1, matrix 2, ecc.)'''
-        return self.data.ndim
+        return self._data.ndim
     
     def size(self, dim: int=None) -> int:
         # numero di ingressi
         # NOTE: OCCHIO! Questo e' True se dim=0!
         # if not dim:
         if dim is None:
-            return self.data.size
+            return self._data.size
         else:
             # NOTE: tensor.size(0) sembra dare risultati
             # strani, perlomeno con cuda
-            return self._device.size(self.data, axis=dim)
+            return self._device.size(self._data, axis=dim)
 
     def expand(self, *shape) -> 'Tensor':
         '''
@@ -700,14 +762,14 @@ class Tensor:
         It is typically not contiguous. Furthermore, more than one element
         of a broadcasted array may refer to a single memory location.
         '''
-        output = Tensor(self._device.broadcast_to(self.data, shape))
+        output = Tensor(self._device.broadcast_to(self._data, shape))
         # non so che pesci prendere per la backward
         if self.requires_grad:
             raise RuntimeError("Hai chiamato una funzione in beta.")
         return output
     
     def squeeze(self, dim: int) -> 'Tensor':
-        output = Tensor(self.data.squeeze(dim))
+        output = Tensor(self._data.squeeze(dim))
 
         output.register_backward_if_needed(back_op.SqueezeBackward, self, dim)
         return output
@@ -721,7 +783,7 @@ class Tensor:
         [1,2] -> unsqueeze(1) -> [[1],[2]] (new shape is 2x1)
         '''
         # NOTE: np ha squeeze, pero' "unsqueeze" e' expand_dim
-        output = Tensor(self._device.expand_dims(self.data, axis=dim))
+        output = Tensor(self._device.expand_dims(self._data, axis=dim))
 
         output.register_backward_if_needed(back_op.UnsqueezeBackward, self, dim)
         return output
@@ -736,7 +798,7 @@ class Tensor:
         (which is the definition of view).
         '''
         # NOTE: Da riadattare per fargli supportare anche le tuple come input
-        output = Tensor(self.data.reshape(shape))
+        output = Tensor(self._data.reshape(shape))
 
         output.register_backward_if_needed(back_op.ViewBackward, self)
         return output
@@ -745,7 +807,7 @@ class Tensor:
         '''
         Note: this operation breaks the tensor's contiguity
         '''
-        output = Tensor(self.data.swapaxes(dim1, dim2))
+        output = Tensor(self._data.swapaxes(dim1, dim2))
         
         output.register_backward_if_needed(back_op.TransposeBackward, self, dim1, dim2)
         return output
@@ -758,7 +820,7 @@ class Tensor:
         NOT by tupe (.permute((1, 0, 2)))
         '''
         # equivalente della funzione sopra, ma con piu' di due dims alla volta
-        output = Tensor(self.data.transpose(dims))
+        output = Tensor(self._data.transpose(dims))
 
         output.register_backward_if_needed(back_op.PermuteBackward, self, dims)
         return output
@@ -767,10 +829,10 @@ class Tensor:
         '''
         Riarrangia i dati in memoria. Questa operazione NON richiede backward.
         '''
-        if self.data.flags['C_CONTIGUOUS']:
+        if self._data.flags['C_CONTIGUOUS']:
             return self
 
-        output = Tensor(self._device.ascontiguousarray(self.data, dtype=self.dtype))
+        output = Tensor(self._device.ascontiguousarray(self._data, dtype=self.dtype))
 
         # passo all'output il gradiente del tensore precedente
         # NOTE: anche in PyTorch riciclano CloneBackward, d'altronde
@@ -819,22 +881,21 @@ class Tensor:
                     return self
             case _:
                 raise ValueError(f"No match for args {args}")
-            
+
         if inplace:
-            print(device)
-            self.data, self._device = Tensor._fast_init(self.data, device, dtype)
+            self._data, self._device = Tensor._fast_init(self._data, device, dtype)
             return self
         
-        output = Tensor(self.data, device=device, dtype=dtype)
+        output = Tensor(self._data, device=device, dtype=dtype)
         
         output.register_backward_if_needed(back_op.ToCopyBackward, self, device, dtype)
         return output
 
     def numpy(self, force: bool=True) -> np.ndarray:
         if self.device == "cpu":
-            return self.data
+            return self._data
         elif force:
-            return self.clone().to("cpu").data
+            return self.clone().to("cpu")._data
         else:
             raise RuntimeError(
                 "the selected tensor is on gpu and force is False, so "
@@ -847,13 +908,13 @@ class Tensor:
         NOTE: data is shared between them, so changes made on one
         is reflected on the other.
         '''
-        return Tensor(self.data.view(self.data.dtype), requires_grad=False)
+        return Tensor(self._data.view(self._data.dtype), requires_grad=False)
 
     def clone(self):
         '''
         Returns a deep copy of self.
         '''
-        output = Tensor(self.data.copy(), self.requires_grad, self.device, self.dtype)
+        output = Tensor(self._data.copy(), self.requires_grad, self.device, self.dtype)
 
         output.register_backward_if_needed(back_op.CloneBackward, self)
         return output
@@ -862,17 +923,17 @@ class Tensor:
     # ===== (CLASS) UTILITY =====
 
     def __hash__(self) -> int:
-        return hash(self.data.tostring()) + hash(self._device) \
+        return hash(self._data.tostring()) + hash(self._device) \
                 + hash(self._requires_grad) + hash(self._is_leaf) \
                 + hash(self._grad_fn) + hash(self._grad)
 
     def __eq__(self, other):
         # per confronti del tipo Tensor1 == Tensor2
         if isinstance(other, Tensor):
-            #return self._device.allclose(self.data, other.data)
-            return Tensor(self.data == other.data)
+            #return self._device.allclose(self._data, other._data)
+            return Tensor(self._data == other._data)
         if isinstance(other, (int, float, bool)):
-            return Tensor(self.data == other)
+            return Tensor(self._data == other)
         # posso farlo per np e cp, ma non so se lo usero' mai e per ora evito
         raise NotImplementedError(
             f"Comparison with class {other.__class__} not yet supported :("
@@ -882,22 +943,22 @@ class Tensor:
         # uguale a __eq__, ma con il diverso
         
         if isinstance(other, Tensor):
-            return Tensor(self.data != other.data)
+            return Tensor(self._data != other._data)
         if isinstance(other, (int, float, bool)):
-            return Tensor(self.data != other)
+            return Tensor(self._data != other)
         # posso farlo per np e cp, ma non so se lo usero' mai e per ora evito
         raise NotImplementedError(
             f"Comparison with class {other.__class__} not yet supported :("
             )
     
     def all(self) -> bool:
-        return self.data.all()
+        return self._data.all()
 
     def __len__(self) -> int:
-        return len(self.data)
+        return len(self._data)
     
     #def __getitem__(self, index):
-        #return self.data[index]
+        #return self._data[index]
 
     def __iter__(self):
         # NOTE: PyTorch restituisce dei tensor splittati
@@ -906,13 +967,13 @@ class Tensor:
         # e' chiamata anche quando non itero direttamente
         # sui tensori, ma su qualcosa che li contiene, e
         # questo spacca tante robe
-        return iter(self.data)
+        return iter(self._data)
 
     def __getitem__(self, index: int|slice) -> 'Tensor':
         # NOTE: se non e' presente una funzione __iter__,
         # QUESTA viene usata per iterare (e viene usata
         # quando meno te lo aspetti!)!
-        output = Tensor(self.data[index])
+        output = Tensor(self._data[index])
 
         output.register_backward_if_needed(back_op.IndexBackward, self, index)
         return output
@@ -924,26 +985,26 @@ class Tensor:
         # diventa "CopySlices", che pero' non garantisce
         # una backward funzionante (infatti fa cose strane)
         if value.__class__ == Tensor:
-            self.data[index] = value.data
+            self._data[index] = value._data
         else:
-            self.data[index] = value
+            self._data[index] = value
 
     # NOTE: metodi in fase di test, controlla spesso 
     # il loro comportamento. Se ci sono problemi, 
     # torna qui e fai dei test senza queste due property
     @property
     def __array_interface__(self):
-        return self.data.__array_interface__
+        return self._data.__array_interface__
     
     @property
     def __cuda_array_interface__(self):
         # Restituisci l'interfaccia __cuda_array_interface__ di self.data
-        return self.data.__cuda_array_interface__
+        return self._data.__cuda_array_interface__
     
     def __str__(self):
         # funzione chiamata quando stampo il Tensor
         print_str = self._device.array2string(
-            self.data,
+            self._data,
             threshold=self._device.inf,
             max_line_width=80,
             separator=', ',
@@ -958,4 +1019,4 @@ class Tensor:
     
     # sperimentale, per ora mai usata
     def __repr__(self):
-        return f"Tensor({self.data.shape}, {self.requires_grad}, {self.device}, {self.dtype})"
+        return f"Tensor({self._data.shape}, {self.requires_grad}, {self.device}, {self.dtype})"

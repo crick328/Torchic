@@ -47,9 +47,9 @@ class MSELoss:
         - x: output of the network (predicted)
         - target: Tensor.data object containing the desired output values
         '''
-        loss = Tensor(x._device.power(x.data - target.data, 2))
+        loss = Tensor(x._device.power(x._data - target._data, 2))
 
-        loss.register_backward_if_needed(back_op.SELossBackward, x, target.data)
+        loss.register_backward_if_needed(back_op.SELossBackward, x, target._data)
         
         # per compatibilita' con PyTorch
         match self.reduction:
@@ -83,12 +83,12 @@ class NegativeLogLikehoodLoss:
 
         returns: scalar tensor
         '''
-        loss = -Tensor(x.data * target._device.log(target.data + eps)).sum()#.mean()
+        loss = -Tensor(x._data * target._device.log(target._data + eps)).sum()#.mean()
 
         def _NLLLoss_backward(cr_grad):
             x._run_backward(
                 # d/dx(y*log(x + eps)) = y * d/dx(log(x + eps)) = y * 1/(x + eps)
-                self_grad=-target.data/(x.data + eps) * cr_grad
+                self_grad=-target._data/(x._data + eps) * cr_grad
             )
 
         loss.register_backward_if_needed(back_op.NLLLossBackward, x, target, eps)
@@ -148,7 +148,7 @@ class CrossEntropyLoss:
         #print(x.dtype)
         with no_grad():
             #print(self.log_soft.__call__)
-            log_probs = self.log_soft(x).data
+            log_probs = self.log_soft(x)._data
             #print(log_probs.dtype)
 
         # se l'utente vuole azzerare il gradiente associato ad una classe
@@ -163,19 +163,19 @@ class CrossEntropyLoss:
                     "dtype of the library)."
                 )
             
-            mask = Tensor(target.data != self.ignore_index, device=target.device, dtype=int32)
+            mask = Tensor(target._data != self.ignore_index, device=target.device, dtype=int32)
             # sostituisco gli indici da ignorare con 0 per evitare 
             # IndexErrors o errori silenti (dovuti all'autogestione di np/cp)
             # durante l'indexing su log_prob_x
             # occhio: qua puo' partire type promotion se passi dei target
             # float per svista
-            safe_target = target.data * mask.data
+            safe_target = target._data * mask._data
         else:
             mask=None
-            safe_target = target.data
+            safe_target = target._data
         
         # prendo le log-probs del modello associate alla classe corretta
-        batch_indices = x._device.arange(len(target.data))
+        batch_indices = x._device.arange(len(target._data))
         nll_loss = -log_probs[batch_indices, safe_target]
 
         # termine di smoothing (media su tutte le classi)
@@ -193,7 +193,7 @@ class CrossEntropyLoss:
         loss.register_backward_if_needed(
             back_op.CrossEntropyLossBackward,
             x, log_probs, safe_target,
-            mask.data if mask is not None else None, self.eps
+            mask._data if mask is not None else None, self.eps
         )
 
         match self.reduction:
@@ -217,10 +217,10 @@ class CrossEntropyLoss:
     def __full_call__(self, x: Tensor, target: Tensor) -> Tensor:
             num_classes = x.size(-1)
             mask = None
-            log_probs = self.log_soft(x).data
+            log_probs = self.log_soft(x)._data
     
             # se il target sono OHE
-            if x.data.ndim == target.data.ndim:
+            if x._data.ndim == target._data.ndim:
                 # tutte le classi ricevono un +eps/n_classes, mentre solo la classe target
                 # riceve anche un termine +(1-eps)
                 smoothed_target = target * Tensor(1.0 - self.eps) + Tensor(self.eps / num_classes)
@@ -238,18 +238,18 @@ class CrossEntropyLoss:
                             "the target tensor or else will be casted to the default "
                             "dtype of the library)."
                         )
-                    mask = Tensor(target.data != self.ignore_index, device=target.device, dtype=int64)
+                    mask = Tensor(target._data != self.ignore_index, device=target.device, dtype=int64)
                     # sostituisco gli indici da ignorare con 0 per evitare 
                     # IndexErrors o errori silenti (dovuti all'autogestione di np/cp)
                     # durante l'indexing su log_prob_x
                     # occhio: qua puo' partire type promotion se passi dei target
                     # float per svista
-                    safe_target = target.data * mask.data
+                    safe_target = target._data * mask._data
                 else:
-                    safe_target = target.data
+                    safe_target = target._data
                 
                 # prendo le log-probs del modello associate alla classe corretta
-                batch_indices = x._device.arange(len(target.data))
+                batch_indices = x._device.arange(len(target._data))
                 print(batch_indices.dtype, safe_target.dtype)
                 nll_loss = -log_probs[batch_indices, safe_target]
     
@@ -267,7 +267,7 @@ class CrossEntropyLoss:
     
             loss.register_backward_if_needed(
                 back_op.CrossEntropyLossBackward,
-                x, log_probs, target.data, mask.data if mask is not None else None, self.eps
+                x, log_probs, target._data, mask._data if mask is not None else None, self.eps
             )
     
             match self.reduction:
@@ -293,7 +293,7 @@ class CrossEntropyLoss:
         log_prob_x = self.log_soft(x)
 
         # se il target sono OHE
-        if x.data.ndim == target.data.ndim:
+        if x._data.ndim == target._data.ndim:
             # tutte le classi ricevono un +eps/n_classes, mentre solo la classe target
             # riceve anche un termine +(1-eps)
             smoothed_target = target * Tensor(1.0 - self.eps) + Tensor(self.eps / num_classes)
@@ -311,17 +311,17 @@ class CrossEntropyLoss:
                         "the target tensor or else will be casted to the default "
                         "dtype of the library)."
                     )
-                mask = Tensor(target.data != self.ignore_index, device=target.device, dtype=int64)
+                mask = Tensor(target._data != self.ignore_index, device=target.device, dtype=int64)
                 # sostituisco gli indici da ignorare con 0 per evitare 
                 # IndexErrors o errori silenti (dovuti all'autogestione di np/cp)
                 # durante l'indexing su log_prob_x
-                safe_target = target.data * mask.data
+                safe_target = target._data * mask._data
             else:
                 mask = None
-                safe_target = target.data
+                safe_target = target._data
 
             # prendo le log-probs del modello associate alla classe corretta
-            batch_indices = x._device.arange(len(target.data))
+            batch_indices = x._device.arange(len(target._data))
             nll_loss = -log_prob_x[batch_indices, safe_target]
 
             # termine di smoothing (media su tutte le classi)
@@ -366,7 +366,7 @@ class CrossEntropyLoss:
         2D vuole che target sia sempre un vettore, percio', per contenere
         le risposte corrette di ogni riga di x, deve far si' che ogni label
         sia convertito nel suo corrispettivo OHE!
-        Il [target.data] serve proprio per risistemare le righe della
+        Il [target._data] serve proprio per risistemare le righe della
         matrice identita' in modo che la riga della matrice sia la
         OHE del valore corrispondente di target!
         Es:
@@ -398,16 +398,16 @@ class CrossEntropyLoss:
         #  target deve essere int e deve rappresentare le labels non ohe
         
 
-        #num_classes = x.data.shape[-1]
+        #num_classes = x._data.shape[-1]
         num_classes = x.size(-1)
         
-        if x.data.ndim == target.data.ndim:
+        if x._data.ndim == target._data.ndim:
             # Questo funziona per prediction 1D
-            smoothed_targets = Tensor(target.data * (1 - self.label_smoothing) + self.label_smoothing / num_classes)
+            smoothed_targets = Tensor(target._data * (1 - self.label_smoothing) + self.label_smoothing / num_classes)
             loss = -(smoothed_targets * log_prob_x).sum(-1)
         else:
             # Questo funziona per prediction 2D
-            one_hot_targets = x._device.eye(num_classes)[target.data]
+            one_hot_targets = x._device.eye(num_classes)[target._data]
             # perche' non da' IndexError? Perche' numpy gestisce
             # silenziosamente arr[-100] partendo dal fondo! Potrebbe
             # causare bug silenti! BRUZZOH!
@@ -418,7 +418,7 @@ class CrossEntropyLoss:
         
         if self.ignore_index != -100:
             if not target._device.issubdtype(target.dtype, target._device.integer):
-                #target.data = Tensor._to_dtype(target.data, int64)
+                #target._data = Tensor._to_dtype(target._data, int64)
                 raise RuntimeError(
                     f"'ignore_index' supports only integer target dtype, "
                     f"received {target.dtype} dtype instead "
@@ -426,7 +426,7 @@ class CrossEntropyLoss:
                     "the target tensor or else will be casted to the default "
                     "dtype of the library)."
                 )
-            mask = Tensor(target.data != self.ignore_index, device=target.device, dtype=int64)
+            mask = Tensor(target._data != self.ignore_index, device=target.device, dtype=int64)
             # SUS!
             loss *= mask
         

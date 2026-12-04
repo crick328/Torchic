@@ -54,7 +54,7 @@ class Conv2d:
     def forward(self, x: Tensor) -> Tensor:
         # flatten deve diventare un'operazione di Tensor e deve
         # essere differenziabile
-        x.data = x.data.flatten()
+        x._data = x._data.flatten()
         '''
         x è un'immagine, quindi una matrice
         '''

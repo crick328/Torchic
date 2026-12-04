@@ -41,7 +41,7 @@ def show_confusion_matrix(predictions, ground_truth, normalize: bool=False, file
 
 
 def show_matrix_distribution(w_matrix: Tensor, graph_name: str=None):
-    unique, counts = np.unique(w_matrix.data.round(2), return_counts=True)
+    unique, counts = np.unique(w_matrix._data.round(2), return_counts=True)
     tmp_dict =dict(zip(unique, counts))
 
     plt.bar(tmp_dict.keys(), tmp_dict.values(), color='b')
@@ -57,8 +57,8 @@ def show_matrix_distribution(w_matrix: Tensor, graph_name: str=None):
 def show_out_connections(w_matrix: Tensor, graph_name: str=None):
     # 784 x 10 -> (10 x) 784 x 1
     device = w_matrix._device
-    rows, cols = w_matrix.data.shape
-    out_conn = device.split(w_matrix.data, cols, axis=1)
+    rows, cols = w_matrix._data.shape
+    out_conn = device.split(w_matrix._data, cols, axis=1)
     target_shape = [int(device.sqrt(rows)), int(device.sqrt(rows))]
 
     fig, axs = plt.subplots(2, cols)
@@ -85,8 +85,8 @@ def show_out_connections(w_matrix: Tensor, graph_name: str=None):
 def show_matrix_values(w_matrix: Tensor, graph_name: str=None):
     fig, ax = plt.subplots(ncols=2)
 
-    ax[0].matshow(w_matrix.data, cmap=plt.cm.Blues)
-    ax[1].matshow(w_matrix.data, cmap=plt.cm.Spectral_r, interpolation='none', vmin=0, vmax=1)
+    ax[0].matshow(w_matrix._data, cmap=plt.cm.Blues)
+    ax[1].matshow(w_matrix._data, cmap=plt.cm.Spectral_r, interpolation='none', vmin=0, vmax=1)
     
     fig.show()
     fig.waitforbuttonpress()

@@ -129,9 +129,9 @@ def supervised_training(model: nn.Sequential,
                 loss = loss.mean()
                 loss.backward()
 
-                epoch_loss += loss.data
+                epoch_loss += loss._data
 
-                if predicted.data.argmax() == train_labels[i].data.argmax():
+                if predicted._data.argmax() == train_labels[i]._data.argmax():
                     correct_predictions += 1
 
             optimizer.step()
@@ -157,9 +157,9 @@ def supervised_training(model: nn.Sequential,
             for i in range(0, len(eval)):
                 predicted = model(eval[i])
                 loss = loss_fn(predicted, eval_labels[i])
-                eval_loss += loss.mean().data
+                eval_loss += loss.mean()._data
 
-                if predicted.data.argmax() == eval_labels[i].data.argmax():
+                if predicted._data.argmax() == eval_labels[i]._data.argmax():
                     eval_preds += 1
 
             # se vuoi l'eval do per scontato che vuoi saperne anche le performance
@@ -189,11 +189,11 @@ def auto_eval(model, eval_data: list[Tensor], eval_labels: list[Tensor]):
     for index in range(0, len(eval_data)):
         predicted = model(eval_data[index])
 
-        if predicted.data.argmax() == eval_labels[index].data.argmax():
+        if predicted._data.argmax() == eval_labels[index]._data.argmax():
             correct_predictions += 1
 
-        predicted_list.append(predicted.data.argmax())
-        ground_truth.append(eval_labels[index].data.argmax())
+        predicted_list.append(predicted._data.argmax())
+        ground_truth.append(eval_labels[index]._data.argmax())
 
     print(f"Prediction corrette: {correct_predictions}/{total_eval_samples}."
           f"Test accuracy: {correct_predictions/total_eval_samples*100}%")
@@ -218,7 +218,7 @@ def labels_to_OHE(labels: Tensor, device: str=None) -> list[Tensor]:
     device = CONFIG["default_device"] if not device else device
 
     output = []
-    labels = labels.data
+    labels = labels._data
 
     for label in labels:
         output.append(Tensor(OHE_DICT[label], device=device))
@@ -232,7 +232,7 @@ def get_classes(labels: Tensor) -> np.ndarray:
     Es: labels = [0,1,4,2,3,1,1,4,5,3,1,2,0]
         return [0,1,2,3,4,5]
     '''
-    classes = list(set(labels.to('cpu').data))
+    classes = list(set(labels.to('cpu')._data))
     classes.sort()
     return classes
 

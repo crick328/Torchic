@@ -52,7 +52,7 @@ def get_info(data) -> str:
 
 
 def dummy_backward(root_tensor):
-    substack = [(root_tensor, ones(root_tensor.shape()).data)]
+    substack = [(root_tensor, ones(root_tensor.shape())._data)]
     nodes = set()
     edges = set()
     counter = 0
@@ -61,7 +61,7 @@ def dummy_backward(root_tensor):
     def get_or_create_node(tensor, grad, _counter):
         if id(tensor) not in seen_tensors_ids:
             # NOTE: potrebbe dare problemi in __eq__
-            output_info = get_info(tensor.data)
+            output_info = get_info(tensor._data)
 
             if grad is not None:
                 grad_info = get_info(grad)

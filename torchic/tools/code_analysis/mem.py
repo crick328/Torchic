@@ -1,4 +1,4 @@
-from torchic.nn.module import Module, ModuleList
+from torchic import nn
 from torchic.nn.models.sequential import Sequential
 from torchic.autograd.functions import BackwardFunction
 from torchic.autograd.backprop import ArrayType
@@ -48,7 +48,7 @@ def optimizer_memory_usage(optim, ignore_params: bool=True):
 
 
 
-def get_nbytes_V2(obj: ArrayType | Tensor | Module | ModuleList | Sequential | BackwardFunction) -> int:
+def get_nbytes_V2(obj: ArrayType | Tensor | nn.Module | nn.ModuleList | Sequential | BackwardFunction) -> int:
     size = 0
 
     return size
@@ -57,7 +57,7 @@ def get_nbytes_V2(obj: ArrayType | Tensor | Module | ModuleList | Sequential | B
 
 # NOTE: Non serve supportare le misure delle BackwardFunction perche'
 # i leaf tensor (cioe' quelli che passano qui) non hanno grad_fn
-def get_nbytes(obj: Tensor | Module | ModuleList | Sequential, _visited: set=None) -> int:
+def get_nbytes(obj: Tensor | nn.Module | nn.ModuleList | Sequential, _visited: set=None) -> int:
     if not _visited:
         _visited = set()
         
@@ -89,10 +89,10 @@ def get_nbytes(obj: Tensor | Module | ModuleList | Sequential, _visited: set=Non
             attr = getattr(obj, attr_name)
             print(f"{attr_name}, {type(attr)}")
 
-            if isinstance(attr, ModuleList):
+            if isinstance(attr, nn.ModuleList):
                 #size += sum(get_nbytes(module, _visited) for module in attr)
                 size += get_nbytes(attr.modules)
-            elif isinstance(attr, (Tensor, Module)):
+            elif isinstance(attr, (Tensor, nn.Module)):
                 size += get_nbytes(attr, _visited)
     return size
 

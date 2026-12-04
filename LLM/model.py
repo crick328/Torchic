@@ -23,7 +23,7 @@ class DecoderOnlyLayer(Module):
     __slots__ = (
         "self_attention", "ffb",
         "dropout1", "dropout2",
-        "norm1", "norm2", "norm_first"
+        "norm1", "norm2"
     )
 
     def __init__(self, embedding_dim: int, head_num: int, dim_feed_forward: int, drop_prob: float,

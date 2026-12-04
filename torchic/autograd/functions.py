@@ -17,7 +17,7 @@ import numpy as np
 # 3) tutto il resto si puo' passare come array e non ha un ordine
 #    specifico, devi solo spacchettarli con il giusto ordine
 # Di base, solo i parent dovrebbero essere salvati come tensor perche'
-# tutti gli altri elementi basta il .data ed e' molto meglio puntare
+# tutti gli altri elementi basta il ._data ed e' molto meglio puntare
 # solo quello
 
 # NOTE: bisogna aggiornare tutti i typehint dei return delle backward functions
@@ -285,18 +285,18 @@ class AddBackward(BackwardFunction):
             # perche' e' come se facessi return cr_grad, cr_grad
             grad_x = cr_grad
 
-            if x.data.shape != cr_grad.shape:
+            if x._data.shape != cr_grad.shape:
                 # Ridurre il gradiente alla shape originale di x
-                grad_x = grad_x.sum(axis=tuple(range(cr_grad.ndim - x.data.ndim)))#, dtype=float32)
+                grad_x = grad_x.sum(axis=tuple(range(cr_grad.ndim - x._data.ndim)))#, dtype=float32)
 
         if y.requires_grad:
             # derivata parziale w.r.t. other, cioè y. d/dy(a+y)=1 ==> d/dy(x+y)=0+1,
             # cioè other con i valori a 1.
             grad_y = cr_grad
 
-            if y.data.shape != cr_grad.shape:
+            if y._data.shape != cr_grad.shape:
                 # Ridurre il gradiente alla shape originale di y
-                grad_y = grad_y.sum(axis=tuple(range(cr_grad.ndim - y.data.ndim)))#, dtype=float32)
+                grad_y = grad_y.sum(axis=tuple(range(cr_grad.ndim - y._data.ndim)))#, dtype=float32)
         return grad_x, grad_y
 
 
@@ -355,10 +355,10 @@ class ClampBackward(BackwardFunction):
         x: 'Tensor'
         x, min_value, max_value = self.ctx
 
-        #cr_grad *= ((x.data >= min_value) & (x.data <= max_value))
+        #cr_grad *= ((x._data >= min_value) & (x._data <= max_value))
         # tanto a priori numpy li promuoverebbe da bool a fp32. Tantovale
         # esplicitare il casting e sfruttare la in-place
-        grad_x = ((x.data >= min_value) & (x.data <= max_value)).astype(np.float32)
+        grad_x = ((x._data >= min_value) & (x._data <= max_value)).astype(np.float32)
         grad_x *= cr_grad
         return grad_x, None
 
@@ -389,17 +389,17 @@ class DivBackward(BackwardFunction):
             # usando la funzione evito errori div by zero
             # NOTE: non posso fare la mul in-place perche' mi serve
             # il broadcasting
-            #grad_x = x._device.reciprocal(y.data + 1e-8, dtype=y.data.dtype) * cr_grad
-            #grad_x = 1/(y.data + 1e-8)
-            grad_x = x._device.true_divide(cr_grad, y.data + 1e-8, dtype=cr_grad.dtype)
+            #grad_x = x._device.reciprocal(y._data + 1e-8, dtype=y._data.dtype) * cr_grad
+            #grad_x = 1/(y._data + 1e-8)
+            grad_x = x._device.true_divide(cr_grad, y._data + 1e-8, dtype=cr_grad.dtype)
             #print(grad_x.dtype, grad_x.shape, cr_grad.shape)
             #grad_x *= cr_grad
 
         if y.requires_grad:
             # d/dy
             # per il momento non gestisco div by zero
-            grad_y = -x.data / y._device.power(y.data, 2) * cr_grad
-            #grad_y = -x.data / y._device.power(y.data, 2)
+            grad_y = -x._data / y._device.power(y._data, 2) * cr_grad
+            #grad_y = -x._data / y._device.power(y._data, 2)
             #grad_y *= cr_grad
 
         return grad_x, grad_y
@@ -431,10 +431,10 @@ class EmbeddingBackward(BackwardFunction):
                 cr_grad = cr_grad.astype(weights.dtype, copy=False)
 
             if weights._grad is None:
-                weights._grad = weights._device.zeros(weights.data.shape, dtype=weights.dtype)
+                weights._grad = weights._device.zeros(weights._data.shape, dtype=weights.dtype)
             # richiede un aggiornamento speciale
-            #weights._grad[x.data] += cr_grad
-            weights._device.add.at(weights._grad, x.data, cr_grad)   
+            #weights._grad[x._data] += cr_grad
+            weights._device.add.at(weights._grad, x._data, cr_grad)   
 
         # pytorch ha della logica per x?
         # NO, x e' int!
@@ -462,7 +462,7 @@ class IndexBackward(BackwardFunction):
         x, index = self.ctx
         
         # porto cr_grad alle dimensioni di self mettendo degli 0 di padding
-        grad_x = x._device.zeros(x.data.shape, dtype=x.dtype)
+        grad_x = x._device.zeros(x._data.shape, dtype=x.dtype)
         grad_x[index] = cr_grad
         return grad_x, None
 
@@ -517,31 +517,31 @@ class MatmulBackward(BackwardFunction):
         
         # Gradiente rispetto ad x
         if x.requires_grad:
-            if y.data.ndim > 1:
+            if y._data.ndim > 1:
                 # Caso X @ Y (vettore|matrice @ matrice)
-                grad_x = cr_grad @ y.data.swapaxes(-1, -2)
+                grad_x = cr_grad @ y._data.swapaxes(-1, -2)
             else:
                 # Caso X @ y (matrice @ vettore)
-                grad_x = x._device.outer(cr_grad, y.data.T)
+                grad_x = x._device.outer(cr_grad, y._data.T)
 
             # Riduco grad_x se necessario
-            if grad_x.shape != x.data.shape:
-                grad_x = grad_x.sum(axis=tuple(range(grad_x.ndim - x.data.ndim)))
+            if grad_x.shape != x._data.shape:
+                grad_x = grad_x.sum(axis=tuple(range(grad_x.ndim - x._data.ndim)))
 
         # Gradiente rispetto ad y
         if y.requires_grad:
-            if x.data.ndim > 1:
+            if x._data.ndim > 1:
                 # Caso X @ Y (matrice @ vettore|matrice)
-                grad_y = x.data.swapaxes(-1, -2) @ cr_grad
+                grad_y = x._data.swapaxes(-1, -2) @ cr_grad
             else:
                 # Caso x @ Y (vettore @ matrice)
-                grad_y = y._device.outer(x.data.T, cr_grad)
+                grad_y = y._device.outer(x._data.T, cr_grad)
                 # alternativa ad outer, fa la stessa cosa
-                #grad_y = x.data.T[..., None] * cr_grad
+                #grad_y = x._data.T[..., None] * cr_grad
 
             # Riduco grad_y se necessario
-            if grad_y.shape != y.data.shape:
-                grad_y = grad_y.sum(axis=tuple(range(grad_y.ndim - y.data.ndim)))
+            if grad_y.shape != y._data.shape:
+                grad_y = grad_y.sum(axis=tuple(range(grad_y.ndim - y._data.ndim)))
 
         #assert cr_grad.flags['C_CONTIGUOUS'] Fallisce ancora
         #assert grad_x.flags['C_CONTIGUOUS'] Non fallisce mai: i risultati
@@ -553,7 +553,7 @@ class MatmulBackward(BackwardFunction):
 class MeanBackward(BackwardFunction):
     def __call__(self, cr_grad: ArrayType) -> None:
         # NOTE: la funzione x.expand_as(y) di PyTorch equivale a
-        # np.broadcast_to(np.expand_dims(x, dim), y.data.shape) perche'
+        # np.broadcast_to(np.expand_dims(x, dim), y._data.shape) perche'
         # prima devo aggiungere la dimensione e poi devo far si' che i
         # suoi valori siano uguali a quelle delle altre dims.
         # Se x ha gia' lo stesso numero di dims, si omette .epxand_dims().
@@ -571,12 +571,12 @@ class MeanBackward(BackwardFunction):
         '''
         if not keepdim and dim is not None:
             cr_grad = x._device.expand_dims(cr_grad, dim)
-        cr_grad = x._device.broadcast_to(cr_grad, x.data.shape)
+        cr_grad = x._device.broadcast_to(cr_grad, x._data.shape)
         '''
         if not keepdim:
             if dim is not None:
                 cr_grad = x._device.expand_dims(cr_grad, dim)
-            grad_x = x._device.broadcast_to(cr_grad, x.data.shape)
+            grad_x = x._device.broadcast_to(cr_grad, x._data.shape)
         else:
             grad_x = cr_grad.sum(dim, keepdims=True)
 
@@ -588,7 +588,7 @@ class MeanBackward(BackwardFunction):
         # dL/dx = grad * 1/N (dove N = size(self) = n ingressi. totali di self o dim)
 
         # non posso usare la in-place
-        return grad_x / x._device.size(x.data, dim), None
+        return grad_x / x._device.size(x._data, dim), None
 
 
 class MulBackward(BackwardFunction):
@@ -601,27 +601,27 @@ class MulBackward(BackwardFunction):
 
         if x.requires_grad:
             # d/dy( x*y ) => d/dy(y)*x = 1*x = x
-            grad_x = y.data * cr_grad
+            grad_x = y._data * cr_grad
 
             # Se x è stato broadcastato, somma lungo gli assi corretti
-            if x.data.ndim != grad_x.ndim:
+            if x._data.ndim != grad_x.ndim:
                 # Identifica gli assi da sommare
-                axis = tuple(range(grad_x.ndim - x.data.ndim))
+                axis = tuple(range(grad_x.ndim - x._data.ndim))
                 grad_x = grad_x.sum(axis=axis)
-                #axes = [i for i in range(grad_x.ndim) if i >= len(x.data.shape) or x.data.shape[i] == 1]
-                #grad_x = grad_x.sum(axis=tuple(axes)).reshape(x.data.shape)
+                #axes = [i for i in range(grad_x.ndim) if i >= len(x._data.shape) or x._data.shape[i] == 1]
+                #grad_x = grad_x.sum(axis=tuple(axes)).reshape(x._data.shape)
 
         if y.requires_grad:
             # d/dy( x*y ) => d/dy(y)*x = 1*x = x
-            grad_y = x.data * cr_grad
+            grad_y = x._data * cr_grad
 
             # Se y è stato broadcastato, somma lungo gli assi corretti
-            if y.data.ndim != grad_y.ndim:
+            if y._data.ndim != grad_y.ndim:
                 # Identifica gli assi da sommare
-                axis = tuple(range(grad_y.ndim - y.data.ndim))
+                axis = tuple(range(grad_y.ndim - y._data.ndim))
                 grad_y = grad_y.sum(axis=axis)
-                #axes = [i for i in range(grad_y.ndim) if i >= len(y.data.shape) or y.data.shape[i] == 1]
-                #grad_y = grad_y.sum(axis=tuple(axes)).reshape(y.data.shape)
+                #axes = [i for i in range(grad_y.ndim) if i >= len(y._data.shape) or y._data.shape[i] == 1]
+                #grad_y = grad_y.sum(axis=tuple(axes)).reshape(y._data.shape)
 
         return grad_x, grad_y
 
@@ -632,7 +632,7 @@ class NegBackward(BackwardFunction):
         x, = self.ctx
         
         # d/dx(x * -1) = d/dx(x) * -1 = ones(len(x)) * -1
-        return -cr_grad.reshape(x.data.shape), None
+        return -cr_grad.reshape(x._data.shape), None
     
 
 class NLLLossBackward(BackwardFunction):
@@ -643,9 +643,9 @@ class NLLLossBackward(BackwardFunction):
         x, target, eps = self.ctx
 
         # d/dx(-y*log(x + eps)) = -y * d/dx(log(x + eps)) = -y * 1/(x + eps)
-        #cr_grad *= -target.data/(x.data + eps)
-        #grad_x=-target.data/(x.data + eps) * cr_grad
-        grad_x = -target.data/(x.data + eps)
+        #cr_grad *= -target._data/(x._data + eps)
+        #grad_x=-target._data/(x._data + eps) * cr_grad
+        grad_x = -target._data/(x._data + eps)
         grad_x *= cr_grad
         return grad_x, None
 
@@ -673,9 +673,9 @@ class PowBackward(BackwardFunction):
         x, exponent = self.ctx
 
         # classic: d/dx = k*x^(k-1)
-        grad_x = exponent * x._device.power(x.data, exponent-1) * cr_grad
+        grad_x = exponent * x._device.power(x._data, exponent-1) * cr_grad
         #cr_grad *= exponent
-        #cr_grad *= x._device.power(x.data, exponent-1)
+        #cr_grad *= x._device.power(x._data, exponent-1)
         return grad_x, None
 
 
@@ -685,8 +685,8 @@ class ReLUBackward(BackwardFunction):
         x: "Tensor"
         x, = self.ctx
 
-        #cr_grad *= x._device.heaviside(x.data, 0)
-        grad_x = x._device.heaviside(x.data, 0)
+        #cr_grad *= x._device.heaviside(x._data, 0)
+        grad_x = x._device.heaviside(x._data, 0)
         grad_x *= cr_grad
         return grad_x, None
 
@@ -697,10 +697,10 @@ class SELossBackward(BackwardFunction):
         target: ArrayType
         x, target = self.ctx
 
-        # 2*(x.data - target) * cr_grad
+        # 2*(x._data - target) * cr_grad
         #cr_grad *= 2
         grad_x = cr_grad*2
-        grad_x *= (x.data - target)
+        grad_x *= (x._data - target)
         return grad_x, None
     
 
@@ -767,7 +767,7 @@ class SubBackward(BackwardFunction):
         y: "Tensor"
         x, y = self.ctx
         grad_x, grad_y = None, None
-        cr_grad = cr_grad.reshape(x.data.shape)
+        cr_grad = cr_grad.reshape(x._data.shape)
 
         if x.requires_grad:
             # derivata parziale w.r.t self, cioè x. d/dx(x-a)=1 ==> d/dx(x-y)=1-0, cioè self con i valori a 1.
@@ -790,7 +790,7 @@ class SumBackward(BackwardFunction):
         if not keepdim:
             if dim is not None:
                 cr_grad = x._device.expand_dims(cr_grad, dim)
-            grad_x = x._device.broadcast_to(cr_grad, x.data.shape)
+            grad_x = x._device.broadcast_to(cr_grad, x._data.shape)
         else:
             grad_x = cr_grad.sum(dim, keepdims=True)
 
@@ -814,7 +814,7 @@ class StdBackward(BackwardFunction):
             if dim is not None:
                 cr_grad = x._device.expand_dims(cr_grad, dim)
             # questo cr_grad sara' read-only dopo il broadcast
-            grad_x = x._device.broadcast_to(cr_grad, x.data.shape)
+            grad_x = x._device.broadcast_to(cr_grad, x._data.shape)
         else:
             grad_x = cr_grad.sum(dim, keepdims=True)
 
@@ -888,7 +888,7 @@ class UnsqueezeBackward(BackwardFunction):
         dim: int
         dim = self.ctx[1]
 
-        # converto cr_grad da output.shape a self.data.shape
+        # converto cr_grad da output.shape a self._data.shape
         return cr_grad.squeeze(dim), None
 
     
@@ -904,7 +904,7 @@ class VarBackward(BackwardFunction):
         if not keepdim:
             if dim is not None:
                 cr_grad = x._device.expand_dims(cr_grad, dim)
-            grad_x = x._device.broadcast_to(cr_grad, x.data.shape)
+            grad_x = x._device.broadcast_to(cr_grad, x._data.shape)
         else:
             grad_x = cr_grad.sum(dim, keepdims=True)
 
@@ -921,6 +921,6 @@ class ViewBackward(BackwardFunction):
         x: "Tensor"
         x, = self.ctx
 
-        # converto cr_grad da output.shape a self.data.shape
-        return cr_grad.reshape(x.data.shape), None
+        # converto cr_grad da output.shape a self._data.shape
+        return cr_grad.reshape(x._data.shape), None
     

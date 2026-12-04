@@ -14,7 +14,7 @@ import re
 # - assicurati che i parametri da trainare non vengano
 #   portati su cpu quando chiami state_dict() (al momento SUCCEDE
 #   sia per model che per optimizer). O reworko una funzione precedente,
-#   o ne creo un'altra che passa il .data su cpu e lo returna. Stavo
+#   o ne creo un'altra che passa il ._data su cpu e lo returna. Stavo
 #   pensando a .clone(), che crea una deep copy del tensore, o .detach()
 # - commenta la funzione di load dell'optimizer
 # - visto che ho dovuto salvare ogni ingresso dei vettori m e v
@@ -145,14 +145,14 @@ def load_parameters(model: nn.Sequential, filename: str, _debug: bool=False) -> 
     
     for name, param in model.parameters(with_names=True):
         try:
-            if param.data.shape != model_state_dict[name].shape:
+            if param._data.shape != model_state_dict[name].shape:
                 warnings.warn(
                     f"\nParam {name} has mismatching shape. In the given "
                     f"model has shape {param.shape()}, but in the state "
                     f"dict is of shape {model_state_dict[name].shape}. "
                 )
-            param.data = model_state_dict[name]
-            # per evitare incongruenze tra .device e type(.data)
+            param._data = model_state_dict[name]
+            # per evitare incongruenze tra .device e type(._data)
             param.to(param.device, inplace=True)
         except KeyError as e:
             if _debug:
@@ -216,19 +216,29 @@ def load_architecture(filename: str, experimental_funct: bool=True, allow_eval: 
         return model_repr
 
 
-def load_optimizer_state(filename: str, model_params: list):
+def load_optimizer_state(filename: str, model_params: list) -> nn.Optimizer:
     '''
     Returns an optimizer with the same state as the one saved
     in the `.safetensors` file.
+
+    `Optimizer` objects don't use their .__repr__() to be rebuilt.
+    Instead, all infos ar stored in ther state dict, which has two
+    main categories of keys:
+    - `arg.attr_name`: has to be passed as argument during creation;
+    - `state.attr_name<i>`: represent internal state data (eg. momentums
+      for Adam). `i` is an integer which represent the original position
+      of the data in the list. It is not present if it's a simple attribute
+      (e.g. Adam's `iteration`)
+
     Args:
-        filename (str): name of the `.safetensors` file containing the
+        - filename (str): name of the `.safetensors` file containing the
             optimizer data (usually in the form of `{filename}_optimizer.safetensors`)
-        model_params (list of Tensor): parameters of the model to optimize
+        - model_params (list of Tensor): parameters of the model to optimize
     '''
 
+    # leggo la classe dell'optim salvata nei metadata
     with safe_open(f"{filename}_optimizer.safetensors", framework="np") as f:
         non_array_attrs = f.metadata()
-
     optimizer_class = getattr(nn, non_array_attrs.pop("optimizer_cls"), None)
 
     if optimizer_class is None:
@@ -236,13 +246,14 @@ def load_optimizer_state(filename: str, model_params: list):
             f"Optimizer {optimizer_class} not found. Maybe it was refactored?"
         )
 
-    args = {}                   # parameters to give at __init__
-    internal_state = {}         # internal variables state
+    args = {}                   # parameters to give at __init__, "arg.name"
+    internal_state = {}         # internal variables state, "state.name"
     array_attrs = _load_safetensors(f"{filename}_optimizer.safetensors")
 
     attrs = {**non_array_attrs, **array_attrs}
 
     for key, value in attrs.items():
+        print(key, value)
         category, attr_name = key.split(".", 1)
         
         match category:
@@ -267,14 +278,14 @@ def load_optimizer_state(filename: str, model_params: list):
                     # Posiziona il valore nella lista associata
                     internal_state[list_name][index] = value
                 else:
-                    # e' un attributo interno non composto da tensori
-                    #internal_state[f"{attr_name}<simple>"] = _parse_arg(value)
+                    # non e' una lista
                     internal_state[f"{attr_name}"] = _parse_arg(value)
-                    #raise RuntimeError()
             case _:
                 raise RuntimeError()
 
+    # creo l'istanza
     optimizer = optimizer_class(model_params, **args)
+    # ricreo lo stato interno
     for name, value in internal_state.items():
         try:
             # se value e' una lista di np.ndarray
@@ -295,13 +306,13 @@ def load_checkpoint(filename: str, device: str="cpu"):
     model = load_architecture(filename)
 
     # non funziona. I parametri risultano tutti su device,
-    # ma la maggior parte ha il .data che e' un np.array
+    # ma la maggior parte ha il ._data che e' un np.array
     if device:
         model.to(device)
 
     #for name, param in model.parameters(trainable_only=False, with_names=True):
         #param.to(device)
-        #print(name, param.device, type(param.data))
+        #print(name, param.device, type(param._data))
 
     optimizer = load_optimizer_state(filename, model.parameters())
 

@@ -87,13 +87,13 @@ class GradScaler:
                     print("Overflow detected!")
                 break
 
-            #param._grad /= self.scale_factor.data
+            #param._grad /= self.scale_factor._data
         
         # aggiorno solo se tutto ok, senno' skippo lo step e butto i grads
         if not self.overflow_detected:
             for param in optim.params:
-                param._grad /= self.scale_factor.data
-                #param._grad = param._grad/self.scale_factor.to(param.grad.dtype).data
+                param._grad /= self.scale_factor._data
+                #param._grad = param._grad/self.scale_factor.to(param.grad.dtype)._data
 
             optim.step()
             self._num_steps += 1
@@ -106,7 +106,7 @@ class GradScaler:
         '''
         if self.overflow_detected:
             # riduco lo scale factor
-            self.scale_factor.data *= self.backoff_factor
+            self.scale_factor._data *= self.backoff_factor
             # resetto variabili utils
             self._num_steps = 0
             self.overflow_detected = False
@@ -116,7 +116,7 @@ class GradScaler:
         
         elif self._num_steps == self.growth_interval:
             # aumento lo scale factor
-            self.scale_factor.data *= self.growth_factor
+            self.scale_factor._data *= self.growth_factor
             self._num_steps = 0
 
             if self._verbose:

@@ -102,9 +102,9 @@ class PositionalEncoding(Module):
         # Riscritto sfruttando il trucco e^ln(x) per stabilità numerica
         denominator = (arange(0, embedding_dim, 2) * -(log(10000) / Tensor(embedding_dim))).exp() # (embedding_dim / 2)
         # prendo tutte le righe (":"), per le colonne parto da idx=0 con passo 2
-        self.pe_matrix[:, 0::2] = sin(position.data * denominator.data).data
+        self.pe_matrix[:, 0::2] = sin(position._data * denominator._data)._data
         #    //     //       //     idx=1 con passo 2
-        self.pe_matrix[:, 1::2] = cos(position.data * denominator.data).data
+        self.pe_matrix[:, 1::2] = cos(position._data * denominator._data)._data
 
         # Aggiungo una dimensione dummy in modo da poter fare broadcasting sulla batch dim
         # (seq_len, embedding_dim) -> (1, seq_len, embedding dim)
@@ -117,7 +117,7 @@ class PositionalEncoding(Module):
         # Le altre dimensioni hanno ":", che fa sommare per tutti i valori
 
         # (batch, seq_len, embedding_dim) -> (batch, seq_len, embedding_dim)
-        x = x + self.pe_matrix[:, :x.data.shape[1], :]
+        x = x + self.pe_matrix[:, :x._data.shape[1], :]
         return self.dropout(x)
 
     
@@ -288,7 +288,7 @@ class MultiHeadAttention(Module):
             # usa masked_fill_(), per l'altra += float_mask
             # NOTE: questa mi ha causato
             # activations.py:89: RuntimeWarning: invalid value encountered in
-            # subtract: shiftx = x.data - x.data.max(axis=self.dim, keepdims=True)
+            # subtract: shiftx = x._data - x._data.max(axis=self.dim, keepdims=True)
             #attn_weights = attn_weights.masked_fill_(mask==False, float('-inf'))
             # semplicemente parrebbe che -inf causa piu' errori perche',
             # matematicamente, certe ops non sono definite (-inf +inf, ecc.)
@@ -319,7 +319,7 @@ class MultiHeadAttention(Module):
                 # self-attention
                 qkv = self.qkv_layer(q)
                 # (batch x seq_len x 3*embedding_dim) -> (batch x head_num x seq_len x 3*head_dim)
-                batch, seq_len = qkv.data.shape[0], qkv.data.shape[1]
+                batch, seq_len = qkv._data.shape[0], qkv._data.shape[1]
 
                 # separo il qkv e faccio anche il passaggio da embedding_dim a sottovettori
                 # (batch, seq_len, 3*embedding_dim) -> (batch, seq_len, 3, head_num, head_dim)
@@ -351,7 +351,7 @@ class MultiHeadAttention(Module):
                     kv = v.matmul(W_kv)
 
                 # prendo le prime due dimensioni
-                batch, seq_len_kv = kv.data.shape[0], kv.data.shape[1]
+                batch, seq_len_kv = kv._data.shape[0], kv._data.shape[1]
                 # (batch, seq_len, 2*embedding_dim) -> (batch, seq_len, 2, head_num, head_dim)
                 kv = kv.view(batch, seq_len_kv, 2, self.head_num, self.head_dim)
                 # (batch, seq_len, 2, head_num, head_dim) -> (2, batch, head_num, seq_len, head_dim)
@@ -420,7 +420,7 @@ class MultiHeadAttention(Module):
         # le reference by . sono nemiche delle performance e i metodi
         # performano meglio se usano variabili dichiarate al loro interno.
         # E' una doppia ottimizzazione e il codice diventa molto piu' chiaro!
-        batch_size, seq_len, _embedding_dim = tensor.data.shape
+        batch_size, seq_len, _embedding_dim = tensor._data.shape
         # d_tensor e' head_dim
         
         return tensor.view(batch_size, seq_len, self.head_num, self.head_dim).transpose(1, 2).contiguous()
@@ -432,8 +432,8 @@ class MultiHeadAttention(Module):
         :param tensor: [batch_size, head_num, seq_len, head_dim]
         :return: [batch_size, seq_len, embedding_dim]
         """
-        #batch_size, head_num, seq_len, head_dim = tensor.data.shape
-        batch_size, seq_len = tensor.data.shape[0], tensor.data.shape[2]
+        #batch_size, head_num, seq_len, head_dim = tensor._data.shape
+        batch_size, seq_len = tensor._data.shape[0], tensor._data.shape[2]
         #embedding_dim = head_num * head_dim
         #print(tensor.shape(), batch_size, seq_len)
 
