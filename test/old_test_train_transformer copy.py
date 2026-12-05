@@ -11,9 +11,9 @@ from torchic.tools.code_analysis.mem import get_nbytes
 from testV2.transformer_config import get_config
 from torchic.data.dataloaders.bilingual_dataloader import BilingualDataset, causal_mask
 from torchic.data.dataloaders.base_classes import DataLoader
-from torchic.nn.optim import AdamV3
+from torchic.optim import AdamV3
 from torchic.nn.loss import CrossEntropyLoss
-from torchic.nn.models.save_load import save, load_architecture
+from torchic.nn.save_load import save, load_architecture
 from torchic.nn.models.transformer import Transformer
 
 from datasets import load_dataset # pip install datasets

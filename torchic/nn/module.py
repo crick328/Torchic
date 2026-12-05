@@ -1,33 +1,35 @@
 from torchic.cuda_tensor import Tensor
 from collections.abc import Generator
+import warnings
 import inspect
 
-# arrivati a sto punto toglierei il supportoagli slots singoli (attr)
-# GPT dice che la tupla singola vuole la virogla, boh
 
 
 # Metaclass che forza l'uso di __slots__ e li estende automaticamente
+# Definisce come istanziano le classi che ereditano da lei
 class ForceSlots(type):
     '''
-    __slots__ are a powerful way to reduce object's memory footprint and improve
-    attributes access time. The downside is that **they are not passed by
-    inheritance**.
-    For example, if I define class Linear(Module), even if Module has __slots__,
-    Linear wouldn't.
+    `__slots__` are a powerful way to reduce an object's memory footprint and improve
+    attributes access time. The downside is that their inheritance is weird.
+    Child class inherits the slots, but they maintain their `__dict__` if
+    you don't declare again the `__slots__` (which they are inherited, but
+    "hidden" and not immediate to access).
+    For example, if I define `class Linear(Module)` without re-declaring the slots,
+    Linear would have a `__dict__` and I would lose all the advantages.
     
     This class fixes it.
-    I force the __slots__ on the child by intercepting the creation of the instance
-    and putting the slots  
+    It forces the `__slots__` on the child by intercepting the creation of the
+    instance and putting an empy tuple as slot, 
     '''
-    # Aggiunge '_init_params' agli __slots__ esistenti, se presenti
+    # Aggiunge '_init_params' agli __slots__ esistenti, se presenti, senno' li crea
     def __new__(cls, name, bases, classdict):
         # prendo gli slots della classe che sto istanziando e aggiungo _init_params
-        classdict['__slots__'] = ('_init_params',) + classdict.get('__slots__', ())
-        #slots = classdict.get('__slots__', ())
-        #if isinstance(slots, str):
-            #slots = (slots,)
-        
-        #classdict['__slots__'] = ('_init_params',) + slots
+        # NOTE: potenzialmente farei che questo rimane vuoto e poi Module
+        # aggiunge _init_params
+        #classdict['__slots__'] = ('_init_params',) + classdict.get('__slots__', ())
+        #classdict['__slots__'] = classdict.get('__slots__', ())
+        # non fa nulla se la chiave esiste gia', senno' crea e assegna tupla
+        classdict.setdefault('__slots__', ())
         return super().__new__(cls, name, bases, classdict)
 
 
@@ -41,37 +43,63 @@ class Module(metaclass=ForceSlots):
     ForceSlots automatically creates an empty __slots__ on self and
     parent classes. It's a reminder to use __slots__ and not __dict__.
     '''
+    # non sara' visibile nei child con un semplice print degli slots,
+    # ma sara' presente
+    __slots__ = ("_init_params",)
+
+    def _get_all_slots(self) -> list[str]:
+        '''
+        Internal debug function used to print all the slots declared
+        in self and all the ones inherited.
+        '''
+        slots = []
+        for cls in self.__class__.__mro__:
+            cls_slots = cls.__dict__.get('__slots__', ())
+
+            #if isinstance(cls_slots, str):
+                #cls_slots = (cls_slots,)
+            slots.extend(cls_slots)
+        return slots
 
     def parameters(self, trainable_only: bool=True, with_names: bool=False, tensor_only: bool=True, _layer_name: str="") -> Generator[Tensor] | Generator[str, Tensor]:
         '''
-        Yields all trainable `Tensor`s by default.
+        Yields all trainable `Tensor`s by default. It iterates through all
+        Modules recursively
         
         Args:
             trainable_only (bool): yield all tensor params if is False
             with_names (bool): it will return a tuple of (name, param) instead of just param.
-            tensor_only (bool):
+            tensor_only (bool): if False, adds non-tensors attributes
             _layer_name (str): internal param used to correctly build the names' dependencies
         '''
 
         for name, param in self:
+            # cosi' evito nomi che iniziano con il . tipo
+            # ".layer0.weights" -> "layer0.weights"
+            full_name = f"{_layer_name}.{name}" if _layer_name else name
+
             # Se il parametro è un tensor
             if isinstance(param, Tensor):
                 if not trainable_only or param.requires_grad:
                     # NOTE: le parentesi della tupla sono fondamentali per non avere
                     # comportamenti errati!
-                    yield param if not with_names else (f"{_layer_name}.{name}", param)
-                    #yield (f"{_layer_name}{name}", param) if with_names else param
+                    yield param if not with_names else (full_name, param)
+                    #yield param if not with_names else (f"{_layer_name}.{name}", param)
 
+            # se il parametro e' un layer
             elif isinstance(param, Module):
-                #print(f"ENTRO {name}")
-                yield from param.parameters(trainable_only, with_names, tensor_only, _layer_name=f"{_layer_name}.{name}")
+                yield from param.parameters(
+                    trainable_only, with_names, tensor_only,
+                    _layer_name=full_name)
+                #yield from param.parameters(trainable_only, with_names, tensor_only, _layer_name=f"{_layer_name}.{name}")
 
+            # aggiungo anche i parametri diretti che non sono tensori
+            # NOTE: se un attributo dovesse essere un dizionario/lista/tupla di
+            # moduli o tensori, quei parametri NON vengono presi se
+            # tensor_only e' False!
             elif not tensor_only:
-                yield param if not with_names else (f"{_layer_name}.{name}", param)
-            
-    #def _state_dict(self, layer_name: str) -> Generator:
-        #for name, param in self.parameters(True, True, True, _layer_name=layer_name):
-            #yield name, param.detach().clone().to("cpu").data
+                yield param if not with_names else (full_name, param)
+                #yield param if not with_names else (f"{_layer_name}.{name}", param)
 
     def state_dict(self, layer_name: str="") -> dict:
         '''
@@ -94,10 +122,68 @@ class Module(metaclass=ForceSlots):
         '''
 
         state = {}
-        for name, param in self.parameters(True, True, True, _layer_name=layer_name):
+        for name, param in self.parameters(
+            trainable_only=True, with_names=True,
+            tensor_only=True, _layer_name=layer_name
+        ):
             # aggiungo la coppia key-value al dizionario di stato
-            state[name] = param.detach().clone().to("cpu").data
+            state[name] = param.detach().clone().to("cpu")._data
         return state
+
+    def load_state_dict(self, state_dict: dict) -> None:
+        '''
+        Given a state dict, loads the state on self. Partially
+        supports PyTorch's state dicts (becuase naming convetions
+        are not exactly the same).
+
+        Iterates through model's parameters with `.parameters()`
+        having `with_names=True` so that they can be used as a key
+        to read the respective data in the state dict.
+
+        It is different from optim.Optimizer.load_state_dict(), which
+        doesn't have a .parameters() and needs to reload all the
+        attributes, while this one operates only on Tensors.
+        
+        As long as the **params' name and shape** on both the state
+        dict and the model are the same, this function can work properly.
+        '''
+
+        # for PyTorch compatibilty
+        # NOTE: In futuro, si puo' estendere: mi dai un dizionario di mapping
+        # {PyTorch_name -> Torchic_name} ed io posso caricare tutto esattamente
+        # in questo modo, usando il dict al posto di .replace()
+        for key in state_dict.keys():
+            if key.endswith("weight"):
+                warnings.warn(
+                    "Detected a .safetensors generated from a PyTorch model. " \
+                    "Adapting weight -> weights."
+                )
+                state_dict = {
+                    k.replace("weight", "weights"): v
+                    for k, v in state_dict.items()
+                }
+                break
+        
+        only_dict1 = self.state_dict().keys() - state_dict.keys()
+        only_dict2 = state_dict.keys() - self.state_dict().keys()
+        assert only_dict1 == set(), f"Chiavi esclusive del modello in memoria: {only_dict1}"
+        assert only_dict2 == set(), f"Chiavi esclusive dello state dict: {only_dict2}"
+
+        for name, param in self.parameters(with_names=True):
+            try:
+                assert param._data.size == state_dict[name].size, f"model.{name}.size ({param._data.size}) != loaded {state_dict[name].size}"
+                assert param._data.shape == state_dict[name].shape, f"model.{name}.shape ({param._data.shape}) != loaded {state_dict[name].shape}"
+                assert param._data.dtype == state_dict[name].dtype, f"model.{name}.dtype ({param._data.dtype}) != loaded {state_dict[name].dtype}"
+
+                # creo un tensore temporaneo per portare il np.ndarray sul device
+                loaded = Tensor(state_dict[name], device=param.device, dtype=param.dtype)
+                param.data = loaded.data
+            except KeyError as e:
+                print(
+                    f"Parametro {name} non trovato all'interno dello state dict "
+                    "letto da file. Forse era None nel modello originale."
+                )
+                continue
     
     def number_of_params(self, trainable_only: bool=True) -> int:
         n = 0
@@ -126,23 +212,75 @@ class Module(metaclass=ForceSlots):
             
             elif isinstance(elem, Module):
                 elem._set_training_mode(flag)
+
+    def get_config(self) -> dict:
+        '''
+        Returns a dict with:
+        - "class": self.__class__.__name__
+        - "args": list of basic types and/or (possibly nested) dicts
+        - "kwargs": dict having values of basic types and/or
+           (possibly nested) dicts
         
+        It allows to rebuild the object using from_config().
 
-    # non hanno senso. Se non vuoi il gradiente a livello globale, ti basta
-    # disattivarlo, altrimenti devi andare te a selezionare cosa freezare.
-    # Non posso saperlo in anticipo
-    def freeze(self) -> None:
-        self._set_requires_grad(False)
+        Example::
 
-    def unfreeze(self) -> None:
-        # NOTE: in questo modo potresti settare a True
-        # il gradiente di alcune componenti che non dovrebbero
-        # essere trainabili!
-        # C'e' bisogno di una cache
-        self._set_requires_grad(True)
+            >>> model = nn.Sequential(
+                    nn.Linear(20, 10),
+                    nn.ReLU(),
+                    nn.Linear(10, 5),
+                    nn.Softmax(0)
+                )
+            >>> config = model2.get_config()
+            >>> json.dumps(config, indent=4))
+            {
+                "class": "Sequential",
+                "args": [
+                    {
+                        "class": "Linear",
+                        "args": [20, 10],
+                        "kwargs": null
+                    },
+                    {
+                        "class": "ReLU"
+                    },
+                    {
+                        "class": "Linear",
+                        "args": [10, 5],
+                        "kwargs": null
+                    },
+                    {
+                        "class": "Softmax",
+                        "kwargs": {"dim": 0}
+                    }
+                ]
+            }
 
-    def _set_requires_grad(self, value: bool) -> None:
-        pass
+        NOTE: if the object is simple, "args" or "kwargs" keys may be
+        omitted, as seen with the ReLU in the example.
+        This possibility is supported.
+        '''
+        args, kwargs = self._init_params
+
+        if args:
+            # per poter fare modifiche in-place
+            args = list(args)
+
+            for i, value in enumerate(args):
+                # controllo la metaclasse
+                if isinstance(value.__class__, ForceSlots):
+                    args[i] = value.get_config()
+
+        if kwargs:
+            for key, value in kwargs.items():
+                if isinstance(value.__class__, ForceSlots):
+                    kwargs[key] = value.get_config()
+
+        return {
+            "class": self.__class__.__name__,
+            "args": args,
+            "kwargs": kwargs
+        }
 
 
     # ==== __MAGIC__ FUNCTIONS ====
@@ -152,15 +290,20 @@ class Module(metaclass=ForceSlots):
         # in pratica intercetta la creazione dell'oggetto
         # per salvare gli args
         instance = super().__new__(cls)
-        if not args:
+        '''if not args:
             args = None
         if not kwargs:
             kwargs = None
-        instance._init_params = (args, kwargs)
+        instance._init_params = (args, kwargs)'''
+        instance._init_params = (
+            args or None,
+            kwargs or None
+        )
         return instance
 
     def __repr__(self):
         # Non esce ModuleList,ma il wrapper
+        # divido tra args e kwargs
         args, kwargs = self._init_params
         # oggetto Signature contenente tutti i parametri degli init
         # con relativi valori di default (se ci sono)
@@ -209,11 +352,28 @@ class Module(metaclass=ForceSlots):
                 yield attr_name, self.__getattribute__(attr_name)
 
     def __str__(self):
-        # non posso chiamare __str__ a cascata perche'
-        # non potrei passare elem e depth
+        '''
+        Print d'esempio (uguale a PyTorch):
+
+        Example::
+
+            >>> print(model)
+            Sequential(
+                    (0): Linear(n_input=784, n_output=500, bias=True),
+                    (1): ReLU(),
+                    (2): Linear(n_input=500, n_output=250, bias=True),
+                    (3): ReLU(),
+                    (4): Linear(n_input=250, n_output=100, bias=True),
+                    (5): ReLU(),
+                    (6): Linear(n_input=100, n_output=10, bias=True),
+                    (7): Softmax(dim=0),
+            )
+        '''
+        # non posso chiamare __str__ ricorsivamente perche'
+        # non posso modificare la firma per passare elem e depth
 
         output = f"{self.__class__.__name__}(\n"
-        for name, layer in self:#.parameters(trainable_only=False, with_names=True, tensor_only=False):
+        for name, layer in self:
             output += f"  ({name}): " + Module._build_fstring(layer, 2)
         return output + ")"
     
@@ -270,61 +430,22 @@ class ModuleList(Module):
         for i in range(0, len(self.modules)):
             yield f"{i}", self.modules[i]
 
-    #def __iter__(self) -> Generator[Module]:
-        #yield from self.modules
+    def get_config(self) -> dict:
+        config = {"class": self.__class__.__name__}
+        config["args"] = []
+
+        for module in self.modules:
+            config["args"].append(module.get_config())
+        return config
 
     def __call__(self, x) -> Tensor:
         # al momento non supporta i multi-input
-        for module in self:
+        for module in self.modules:
             x = module(x)
         return x
     
     def __len__(self) -> int:
         return len(self.modules)
-
-    def _tr__getattribute__(self, function_name):
-        # chiamata ogni volta che si accede ad un attributo.
-        # Questo mi permette di intercettare le chiamate alle
-        # funzioni di Module per poter ciclare, senza doverle
-        # ridefinire una ad una in ModuleList
-
-        def function_call_wrapper(*args, **kwargs):
-            print("CHIAMATA a function wrapper!")
-            # chiamo la funzione interpellata da ogni Module
-            for module in self.modules:
-                # se la funzione chiamata e' parameters() e l'utente
-                # sta chiedendo i nomi dei layers
-                if function_name == "parameters" and "_layer_name" in kwargs:#kwargs["_layer_name"] != "":
-                    last_char = kwargs["_layer_name"][-1]
-
-                    # aggiungo o incremento l'index del ModuleList
-                    if last_char.isdigit():
-                        # incremento e sostituisco l'index
-                        last_char = str(int(last_char) + 1)
-                        kwargs["_layer_name"] = kwargs["_layer_name"][:-1] + last_char
-                    else:
-                        # aggiungo l'index
-                        last_char = ".0"
-                        kwargs["_layer_name"] = kwargs["_layer_name"] + last_char
-                
-                yield from getattr(module, function_name)(*args, **kwargs)
-                #output = getattr(module, function_name)(*args, **kwargs)
-                #if output is not None:
-                    #print(type(output))
-                    #yield from output
-        
-        # puo' essere un attributo o una funzione
-        x = super(ModuleList, self).__getattribute__(function_name)
-
-        if function_name == "_set_training_mode":
-            print(f"sto per chiamare _set_training_mode()")
-
-        # non wrappo i metodi __magic__ e gli attributi
-        if function_name.startswith('__') and function_name.endswith('__') or not callable(x):
-            return x
-        else:
-            print(f"Wrappo {function_name}")
-            return function_call_wrapper
     
     def __getitem__(self, index: int|slice) -> Module:
         return self.modules[index]

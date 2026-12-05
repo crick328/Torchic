@@ -83,7 +83,7 @@ def tril(x: Tensor, diag: int=0):
 
 def max(x: Tensor, dim=None) -> tuple[Tensor, int]:
     '''
-    Returns a tuple containing the max value on dim and it's index aving same dims
+    Returns a tuple containing the max value on dim and it's index having same dims
     as the given tensor
     '''
     return Tensor(x._device.max(x._data, dim)), x._device.argmax(x._data, dim)

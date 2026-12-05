@@ -5,7 +5,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
 from torchic import nn, Tensor, set_default_precision
-from torchic.nn.models.save_load import save, load_architecture
+from torchic.nn.save_load import save, load_architecture
 import matplotlib.pyplot as plt
 from os.path import exists
 from os import mkdir

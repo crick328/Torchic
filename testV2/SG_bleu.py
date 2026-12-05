@@ -1,5 +1,5 @@
 from preset import torchic
-from torchic.nn.models.save_load import load_architecture
+from torchic.nn.save_load import load_architecture
 #from torchic.tools.sequences import causal_mask
 from torchic import Tensor
 from torchic.tools import helpers

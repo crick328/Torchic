@@ -10,3 +10,4 @@ kaggle.json
 SG_transaltion_dataset.csv
 #datasets
 dataset
+deprecated_*.py

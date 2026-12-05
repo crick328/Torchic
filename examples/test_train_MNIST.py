@@ -5,9 +5,9 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
 import torchic
-from torchic import nn
+from torchic import nn, optim
 from torchic.tools.visualization.graphs import draw_graph
-from torchic.nn.models.save_load import save, load_architecture
+from torchic.nn.save_load import save, load
 from torchic.data.dataloaders.base_classes import DataLoader
 from torchic.data.dataloaders.new_mnist import get_MNIST_dataset
 from torchic.dtypes import float32
@@ -25,13 +25,13 @@ PROFILER = False
 INPLACE_RELU = True
 
 # CUDA settings
-ENABLE_AMP = True
+ENABLE_AMP = False
 USE_BFLOAT16 = False
 SCALING_FACTOR = 2.0**14 # 2.0**14
 STREAMS = 0
 
 # training settings
-EPOCHS = 1
+EPOCHS = 2
 BATCH_SIZE = 10000
 LR = 0.001 #0.001
 
@@ -41,7 +41,7 @@ torchic.set_default_device(DEVICE)
 torchic.use_brain_float(USE_BFLOAT16)
 torchic.set_num_backward_workers(STREAMS)
 # non serve a un cazz
-#torchic.set_mixed_precision_enabled(ENABLE_AMP)
+torchic.set_mixed_precision_enabled(ENABLE_AMP)
 
 
 train, test = get_MNIST_dataset()
@@ -57,25 +57,27 @@ test_dataloader = DataLoader(test, BATCH_SIZE)
 # Benchmark net
 height, width = 28, 28
 model = nn.Sequential(
-    nn.Linear(height*width, 10000),
+    nn.Linear(height*width, 5000),
     nn.ReLU(INPLACE_RELU),
-    nn.Linear(10000, 5000),
-    nn.ReLU(INPLACE_RELU),
-    nn.Linear(5000, 1000),
-    nn.ReLU(INPLACE_RELU),
-    nn.Linear(1000, 10),
+    #nn.Linear(10000, 10000),
+    #nn.ReLU(INPLACE_RELU),
+    #nn.Linear(10000, 5000),
+    #nn.ReLU(INPLACE_RELU),
+    nn.Linear(5000, 10),
     # softmax sulla dimensione delle classi: l'ultima
     #nn.Softmax(-1)
     #nn.Sigmoid()
 )
-print(model.number_of_params())
-#for name, param in model.parameters(with_names=True):
-    #print(name, param.shape())
 
-#loss_fn = nn.MSELoss()
 loss_fn = nn.CrossEntropyLoss()
-#optimizer = nn.optim.SGD(model.parameters(), lr=LR)
-optimizer = nn.optim.AdamV4(model.parameters(), lr=LR)
+
+
+#optimizer = optim.SGD(model.parameters(), lr=LR)
+#optimizer = optim.AdamV4(model.parameters(), lr=LR)
+#optimizer = optim.AdamV5(model.parameters(), lr=LR)
+optimizer = optim.Adam8bit(model.parameters(), lr=LR)
+
+
 # chiamare enable_grad non ha impatto, e' gia' on di default
 amp_ctx = autocast if ENABLE_AMP else torchic.enable_grad
 scaler = GradScaler(SCALING_FACTOR) if ENABLE_AMP and not USE_BFLOAT16 else None
@@ -101,22 +103,18 @@ for epoch in range(0, EPOCHS):
     for batch in batch_iterator:
         inputs = batch["image"].view(batch["image"].size(0), 784).to(float32)
         # normalizzo (si dovrei farlo prima, ma non ho trovato un setup comodo)
-        #print(inputs.dtype) -> uint8
         inputs *= 1/255
 
         for name, param in model.parameters(with_names=True):
-            if not param._device.isfinite(param.data).all():
+            if not param._device.isfinite(param._data).all():
                 print(f"Il NaN è apparso nei pesi di {name}!")
 
         # (batch, 10)
         with amp_ctx():
-            #set_grad_enabled(False)
-            #print(CONFIG["precision"], CONFIG["mixed_precision"]["enabled"])
-            #print(torchic.Tensor.__add__)
-            #exit()
             predicted = model(inputs)
-            if not predicted._device.isfinite(predicted.data).all():
+            if not predicted._device.isfinite(predicted._data).all():
                 print("Il NaN è apparso nel forward!")
+                
             if ENABLE_AMP:
                 if USE_BFLOAT16:
                     pass
@@ -170,6 +168,16 @@ for epoch in range(0, EPOCHS):
                 "accuracy": f"{correct_preds/total_samples : 6.3f}",
                 "loss": f"{epoch_loss/total_samples : 6.3f}"
                 })
+
+    print("Saving...")
+    save(model, "model_checkpoint")
+    save(optimizer, "optim_checkpoint")
+
+    print("Reloading...")
+    model = load("model_checkpoint")
+    optimizer = load("optim_checkpoint", model.parameters())
+
+    print("Done.")
 
 
 if PROFILER:

@@ -1,5 +1,5 @@
 import torchic.nn as nn
-import torchic.nn.optim
+import torchic.optim
 from torchic.cuda_tensor import Tensor
 from torchic.settings import CONFIG, VISUAL_AVAILABLE
 from typing import Self
@@ -104,7 +104,7 @@ def supervised_training(model: nn.Sequential,
                         train: list[Tensor],
                         train_labels: list[Tensor],
                         loss_fn: nn.MSELoss,
-                        optimizer: torchic.nn.optim.SGD,
+                        optimizer: torchic.optim.SGD,
                         epochs: int,
                         batch_size: int,
                         eval: list[Tensor]=None,

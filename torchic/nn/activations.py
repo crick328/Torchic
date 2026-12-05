@@ -1,4 +1,4 @@
-# RULE OF THUMB: se devi solo fare operazioni sui .data e non
+# RULE OF THUMB: se devi solo fare operazioni sui ._data e non
 # ti serve la backprop, chiama solo quelli anziché tirare sempre in ballo i Tensor!
 # metodo interessante per mantenere nella cache i risultati: https://docs.python.org/3/library/functools.html#functools.lru_cache
 
@@ -6,14 +6,19 @@ from torchic.cuda_tensor import Tensor
 import torchic.autograd.functions as back_op
 from torchic.amp import autocast_operation
 from torchic.nn.module import ForceSlots
-#import numpy as np
-#import cupy as cp
 
 
 # perche' mi serve capire se una classe e' cosa.
 # In questo modo, se faccio isistance(layer, ActivationFunction)
 # le spotto a prescindere dal nome
 class ActivationFunction(metaclass=ForceSlots):
+    def get_config(self):
+        config = {"class": self.__class__.__name__}
+
+        if hasattr(self, "dim"):
+            config["kwargs"] = {"dim": self.dim}
+        return config
+
     def __repr__(self):
         output = f"{self.__class__.__name__}("
         return output + f"{self.dim})" if hasattr(self, "dim") else output + ")"
@@ -38,11 +43,11 @@ class Sigmoid(ActivationFunction):
     Output: 1 dimensional Tensor having same shape as input
     '''
     def __call__(self, x: Tensor) -> Tensor:
-        sigmoid = Tensor(1/(1 + x._device.exp(-x.data)))
+        sigmoid = Tensor(1/(1 + x._device.exp(-x._data)))
 
         # da qua in avanti, requires_grad non sarà più modificabile perché
         # non è più considerato leaf tensor
-        sigmoid.register_backward_if_needed(back_op.SigmoidBackward, x, sigmoid.data)
+        sigmoid.register_backward_if_needed(back_op.SigmoidBackward, x, sigmoid._data)
         return sigmoid
     
     def __repr__(self):
@@ -52,9 +57,9 @@ class Sigmoid(ActivationFunction):
 class Tanh(ActivationFunction):
     @autocast_operation
     def __call__(self, x: Tensor) -> Tensor:
-        tanh = Tensor(x._device.tanh(x.data))
+        tanh = Tensor(x._device.tanh(x._data))
 
-        tanh.register_backward_if_needed(back_op.TanhBackward, x, tanh.data)
+        tanh.register_backward_if_needed(back_op.TanhBackward, x, tanh._data)
         return tanh
 
 
@@ -65,7 +70,7 @@ class ReLU(ActivationFunction):
 
     @autocast_operation
     def __call__(self, x: Tensor) -> Tensor:
-        output = Tensor(x._device.maximum(0, x.data, out=x.data if self.inplace else None))# if self.inplace else Tensor(x._device.maximum(0, x.data))
+        output = Tensor(x._device.maximum(0, x._data, out=x._data if self.inplace else None))# if self.inplace else Tensor(x._device.maximum(0, x._data))
 
         output.register_backward_if_needed(back_op.ReLUBackward, x)
         return output
@@ -86,7 +91,7 @@ class Softmax(ActivationFunction):
     def __call__(self, x: Tensor) -> Tensor:
         # questa singola linea di codice previene overflow senza modificare
         # l'efficacia del gradient.
-        shiftx = x.data - x.data.max(axis=self.dim, keepdims=True)
+        shiftx = x._data - x._data.max(axis=self.dim, keepdims=True)
         softmax = x._device.exp(shiftx)
         softmax /= x._device.sum(softmax, axis=self.dim, keepdims=True)
         output = Tensor(softmax)
@@ -109,11 +114,11 @@ class LogSoftmax(ActivationFunction):
     def __call__(self, x: Tensor) -> Tensor:
         # questa singola linea di codice previene overflow senza modificare
         # l'efficacia del gradient
-        shiftx = x.data - x.data.max(axis=self.dim, keepdims=True)
+        shiftx = x._data - x._data.max(axis=self.dim, keepdims=True)
         shiftx -= x._device.log(x._device.exp(shiftx).sum(axis=self.dim, keepdims=True))
         softmax = Tensor(shiftx)
 
-        softmax.register_backward_if_needed(back_op.LogSoftmaxBackward, x, self.dim, softmax.data)
+        softmax.register_backward_if_needed(back_op.LogSoftmaxBackward, x, self.dim, softmax._data)
         return softmax
     
     def __repr__(self):

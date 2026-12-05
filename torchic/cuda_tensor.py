@@ -858,8 +858,6 @@ class Tensor:
         NOTE: this function has always inplace=True if it is called on
         a nn.Module (which is also done by PyTorch and I see why)
         '''
-        #device=self.device
-        #dtype=self.dtype
 
         match args:
             # solo dtype
@@ -868,17 +866,20 @@ class Tensor:
                     return self
                 device = self.device
                 dtype = args[0]
+
             # solo il device
             case (str(),):
                 if self.device == args[0]:
                     return self
                 device = args[0]
                 dtype = self.dtype
+
             # unico caso di doppio input supportato da torch
             case (str(), type() | np.dtype()):
                 device, dtype = args
                 if self.device == device and self.dtype == dtype:
                     return self
+                
             case _:
                 raise ValueError(f"No match for args {args}")
 

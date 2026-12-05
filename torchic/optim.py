@@ -1,13 +1,17 @@
 from torchic.cuda_tensor import Tensor
 from torchic.tools.helpers import zeros_like, ones
 from collections.abc import Generator
+from torchic.nn.module import ForceSlots
 from torchic.amp import wrappers
+import numpy as np
 import inspect
-# se importi come from torchic import uint8 ti da' import circolare giustamente
+import re
 from torchic.dtypes import float32, int8, uint8 
 from torchic.settings import CUPY_AVAILABLE
 if CUPY_AVAILABLE:
     import cupy as cp
+from typing import Optional, Union
+ArrayType = Union[np.ndarray, Optional['cp.ndarray']]
 
 
 # Ma... Non la sto usando! Che cazz... Allora implementala, vedi cosa
@@ -15,9 +19,19 @@ if CUPY_AVAILABLE:
 # farlo a breve, sticazzi)
 # Ma perche' volevo pulire amp_cache? A quanto pare pensavo di farlo,
 # invece no. Eppure funziona tutto...? O no?
-# non mi convince, potrebbe solo condividere zero_grad
-class Optimizer:
-    def step(self, *args, **kwargs):
+
+
+class Optimizer(metaclass=ForceSlots):
+    __slots__ = ("params", "lr")
+
+    def __init__(self, params: Generator[Tensor], lr: float):
+        # NOTE: params continua a mantenere le reference ai tensori del
+        # modello anche quando si aggiornano. Cio' funziona perché i miei
+        # oggetti sono incapsulati all'interno di un oggetto mutabile (lista)
+        self.params = list(params)      # usato in .zero_grad()
+        self.lr = lr
+
+    def step(self, *args, **kwargs) -> None:
         raise NotImplementedError
 
     def zero_grad(self, set_to_none=True) -> None:
@@ -25,126 +39,159 @@ class Optimizer:
             #cp.cuda.runtime.deviceSynchronize()
         wrappers.amp_cache = {}
         
-        for param in self.parameters:
-            param._grad = None if set_to_none else param._device.zeros(param._grad.shape, param.data.dtype)
-
-    # NOTE: preoccupati SOLO di rendere leggibile ed ordinato il save_load
-    # (magari partendo da un nuovo file)
-
-    # al momento non viene usata, d'altronde gli optimizer NON
-    # usano __repr__() per essere ricreati in memoria durante il load...
-    # Perche'? Tanto questa stringa e' gia' posta per non stampare params...
-    # Si, pero' ci sono dentro anche m, v e compagnia...
-    # Semplicemente, se devi prendere in input un array, o peggio una lista
-    # di array, sei obbligato a caricare come ora. I modelli non prendono
-    # mai array in input alla creazione (per ora) e per loro e' necessaria
-    # la repr perche', come arg, Sequential pu' prendere direttamente layers,
-    # che a loro volta richiedono params...
-    # Non sono gli Optimizers ad avere l'approccio speciale, ma Sequential
-    # E poi capiamoci, e' piu' comodo il caricamento dei modelli perche'
-    # c'e' separazione dei ruoli: al stringa ricrea, lo state_dict carica
-    # i pesi
-    def __repr__(self):
-        # aspe... ma tu non dovresti iterare sugli slots, ma sugli args
-        # della firma dell'init! Eh, ma non saprei quali sono i param
-        # originali... Dovrei prendere i nomi dalla signature
-        # e leggere i valori dall'oggetto
+        for param in self.params:
+            param._grad = None if set_to_none else param._device.zeros(param._grad.shape, param._data.dtype)
+            
+    # al momento dovrebbe essere inutilizzato
+    def __repr__(self) -> str:
+        # NOTE: funziona solo se i params di init hanno lo stesso nome
+        # dei relativi attributi (senno' geattribute() non funziona)
         param_info = ''
-        
-        for attr_name in self.__slots__:
+        for attr_name in inspect.signature(self.__init__).parameters:
+            if attr_name.startswith("_"):
+                # e' un parametro del costruttore usato solo per reistanziare
+                continue
+
             # non salvo i parametri, ma memorizzo tutti gli altri attributi
             if not attr_name.startswith("param"):
                 param_info += f"{attr_name}={self.__getattribute__(attr_name)}, "
+            else:
+                # placeholder da sostituire con model.parameters() in ricreazione
+                param_info += f"{attr_name}=model_params, "
 
-        return f"{self.__class__.__name__}({param_info[:-2]})"
+        return f"nn.{self.__class__.__name__}({param_info[:-2]})"
 
-    def state_dict(self):
+    def get_config(self) -> dict:
+        # il resto va ricaricato dallo state dict a priori
+        return {"class": self.__class__.__name__}
+
+    def _get_all_slots(self) -> list[str]:
+        '''
+        Copy-paste of Module._get_all_slots
+        '''
+        slots = []
+        for cls in self.__class__.__mro__:
+            cls_slots = cls.__dict__.get('__slots__', ())
+            slots.extend(cls_slots)
+        return slots
+
+    # Dovra' essere diverso dagli altri (come accade in PyTorch) in quanto
+    # deve salvare anche parametri che non sono tensori.
+    # Ma ehi, non a caso non eredita da Module...
+    def state_dict(self) -> dict[np.ndarray]:
         '''
         Returns the state of the object as a (serializable) dictionary which
         contains key-value pairs representing the attributes of the optimizer.
 
         Keys are formatted as:
-        - "`category`.`attr_name`" for simple attributes (e.g., `str`, `int`, or `float`);
-        - "`category`.`attr_name`<`i`>" for complex
-        attributes (`list` of `Tensor`s). `i` is an integer which represent the
-        original position of the data in the list.
+        - "`attr_name`" for simple attributes (e.g., `str`, `int`, or `float`);
+        - "`attr_name`<`i`>" for complex attributes (`list` of `Tensor`s).
+          `i` is an integer which represent the original position of the data
+          in the list.
 
-        `category` can be `"arg"`, which means that it is a value that
-        can be passed as argument when creating an istance, or `"state"`,
-        meaning that it's an internal variable of the optimizer. 
+        Returns a dictionary where:
+        - Keys are strings in the format described above.
+        - Values are `np.ndarray`.
 
-        Returns
-        -------
-        dict
-            A dictionary where:
-            - Keys are strings in the format described above.
-            - Values are scalars (e.g., `str`, `int`, `float`) or `np.ndarray`.
+        Example ::
 
-        Examples
-        --------
-        >>> adam.state_dict()
-        {
-            'arg.lr': 0.001,
-            'arg.beta1': 0.9,
-            'arg.beta2': 0.999,
-            'arg.eps': 1e-08,
-            'state.iteration': 1,
-            'state.m<0>': array(..., , dtype=float32),
-            'state.m<1>': array(..., , dtype=float32),
-            ...
-            'state.m<87>': array(..., , dtype=float32),
-            'state.v<0>': array(..., , dtype=float32),
-            'state.v<1>': array(..., , dtype=float32),
-            ...
-            'state.v<87>': array(..., , dtype=float32)
-        }
+            >>> adam.state_dict()
+            {
+                'lr': 0.001,
+                'beta1': 0.9,
+                'beta2': 0.999,
+                'eps': 1e-08,
+                'iteration': 1,
+                'm<0>': array(..., , dtype=float32),
+                'm<1>': array(..., , dtype=float32),
+                ...
+                'm<87>': array(..., , dtype=float32),
+                'v<0>': array(..., , dtype=float32),
+                'v<1>': array(..., , dtype=float32),
+                ...
+                'v<87>': array(..., , dtype=float32)
+            }
         '''
         state_dict = {}
-        init_args = inspect.signature(self.__init__).parameters.keys()
 
-        for attr in self.__slots__:
+        for attr_name in self._get_all_slots():
             # i parmetri del modello gli riprendero' dalla rete in memoria,
             # quindi non gli salvo
-            if attr == "params":
+            if attr_name == "params":
                 continue
 
-            value = self.__getattribute__(attr)
-            # se e' un parametro dell'__init__
-            if attr in init_args:
-                state_dict[f"arg.{attr}"] = value
-            else:
-                # se l'attributo e' una lista e contiene solo tensori
-                if type(value) == list and all(item.__class__ == Tensor for item in value):
-                    # per ogni elemento della lista
+            value = self.__getattribute__(attr_name)
+            match value:        # corretto senza il type()
+                case int() | float() | bool():
+                    # scalare. Non e' serializzabile (posso salvare solo
+                    # np.ndarray), quindi lo converto
+                    state_dict[attr_name] = np.array(value)
+
+                # supporto liste di Tensors, np.ndarrays e cp.ndarrays
+                case list() | tuple():
                     for i in range(0, len(value)):
-                        # porto in sicurezza il tensore su cpu e lo memorizzo
-                        state_dict[f"state.{attr}<{i}>"] = value[i].detach().clone().to('cpu').data
-                else:
-                    # e' un attributo interno che non e' una lista di tensors
-                    state_dict[f"state.{attr}"] = value
+                        if isinstance(value[i], Tensor):
+                            # porto in sicurezza il tensore su cpu e lo memorizzo
+                            state_dict[f"{attr_name}<{i}>"] = value[i].detach().clone().to('cpu')._data
+                        elif isinstance(value[i], np.ndarray):
+                            state_dict[f"{attr_name}<{i}>"] = value[i]
+                        else:
+                            # cupy ndarray
+                            state_dict[f"{attr_name}<{i}>"] = value[i].get()
+
+                case Tensor():
+                    state_dict[attr_name] = value.detach().clone().to('cpu')._data
+                case np.ndarray():
+                    state_dict[attr_name] = value
+                case _:
+                    if CUPY_AVAILABLE and isinstance(value, cp.ndarray):
+                        # porto su CPU
+                        state_dict[attr_name] = value.get()
         return state_dict
 
+    # diverso da Module.load_state_dict()
+    # Bisogna rigestire il load dei valori nelle liste,
+    # castare bene (0D to int/float) e gestire il device...
+    # Anche se si gestisce da solo con i settings globali
+    # Io farei che i dati vengono copiati (non sostituiti)
+    # in modo da mantenere il device di istanza... E volendi
+    # i momenti si possono inizializzare con device preso da
+    # un parametro della rete, almeno e' un minimo piu' robusto
+    def load_state_dict(self, state_dict: dict) -> None:
+        for name, loaded_value in state_dict.items():
 
+            match = re.match(r"(.+)<(\d+)>", name)
+            # se e' un ndrarray/Tensor di una lista
+            if match:
+                name = match.group(1)   # nome dell'attributo prima di `<i>`
+                idx = int(match.group(2))  # indice tra `<` e `>`
 
-class SGD:
-    __slots__ = ("parameters", "lr")
+                # li porto sul device globale
+                loaded_value = Tensor(loaded_value).data
+                curr_value: ArrayType
+                curr_value = self.__getattribute__(name)
 
-    def __init__(self, trainable_params: Generator[Tensor], lr=1e-3, momentum=0):
-        # NOTA: questo funziona perché i miei oggetti sono incapsulati
-        # all'interno di un oggetto mutabile (lista)
-        # necessario se yieldo
-        self.parameters = list(trainable_params)
-        self.lr = Tensor(lr).data
-        
-    def zero_grad(self, set_to_none=True):
-        for param in self.parameters:
-            #param._grad = None if set_to_none else param._device.zeros(param._grad.shape, param.data.dtype)
-            param._grad = None if set_to_none else param._device.zeros_like(param._grad)
+                assert len(curr_value) > idx, f"{idx} > len({name})"
+                assert curr_value[idx].size == loaded_value.size, f"{name}.size ({curr_value[idx].size}) != {curr_value[idx].size}"
+                assert curr_value[idx].shape == loaded_value.shape, f"{name}.shape ({curr_value[idx].shape}) != {curr_value[idx].shape}"
+                assert curr_value[idx].dtype == loaded_value.dtype, f"{name}.dtype ({curr_value[idx].dtype}) != {loaded_value.dtype}"
+                
+                self.__getattribute__(name)[idx] = loaded_value   
+            else:
+                # se era uno scalare
+                assert loaded_value.size == 1
+                # lo converte nel tipo Python piu' idoneo,
+                # ovvero int, float o bool
+                self.__setattr__(name, loaded_value.item())
+                
+
+class SGD(Optimizer):
+    def __init__(self, trainable_params: Generator[Tensor], lr=1e-3):
+        super().__init__(trainable_params, lr)
 
     def step(self): 
-        for param in self.parameters:
-            param.data -= self.lr*param._grad
-    # NOTA: dentro questa classe credo che sei libero di usare i return!
+        for param in self.params:
+            param._data -= self.lr*param._grad
 
 
 # Adaptive Moment Estimation
@@ -172,13 +219,13 @@ class AdamV3:
         # NOTE: OCCHIO che i Tensor che ricevono un np.array diventano tensori
         # su cpu a prescindere dai global settings! (ED E' GIUSTO COSI')
         self.iteration = 1 if _iteration is None else _iteration
-        self.m = [Tensor(p._device.zeros(p.data.shape)) for p in self.params] if _m is None else _m
-        self.v = [Tensor(p._device.zeros(p.data.shape)) for p in self.params] if _v is None else _v
+        self.m = [Tensor(p._device.zeros(p._data.shape)) for p in self.params] if _m is None else _m
+        self.v = [Tensor(p._device.zeros(p._data.shape)) for p in self.params] if _v is None else _v
 
     
     def zero_grad(self, set_to_none=True):
         for param in self.params:
-            param._grad = None if set_to_none else param._device.zeros(param._grad.shape, param.data.dtype)
+            param._grad = None if set_to_none else param._device.zeros(param._grad.shape, param._data.dtype)
 
 
     def step(self):
@@ -192,19 +239,19 @@ class AdamV3:
 
         for param, m, v in zip(self.params, self.m, self.v):
             # update biased first moment estimate (m)
-            m.data *= self.beta1
-            m.data += sub_beta1 * param._grad
+            m._data *= self.beta1
+            m._data += sub_beta1 * param._grad
 
             # update biased second moment estimate (v)
-            v.data *= self.beta2
-            v.data += sub_beta2 * param._device.square(param._grad)
+            v._data *= self.beta2
+            v._data += sub_beta2 * param._device.square(param._grad)
 
             # compute bias-corrected first and second moments
-            m_hat = m.data / beta1_t
-            v_hat = v.data / beta2_t
+            m_hat = m._data / beta1_t
+            v_hat = v._data / beta2_t
 
-            #param.data -= self.lr * (m.data / beta1_t) / (v._device.sqrt(v.data / beta2_t) + self.eps)
-            param.data -= self.lr * m_hat / (v._device.sqrt(v_hat) + self.eps)
+            #param._data -= self.lr * (m._data / beta1_t) / (v._device.sqrt(v._data / beta2_t) + self.eps)
+            param._data -= self.lr * m_hat / (v._device.sqrt(v_hat) + self.eps)
         self.iteration += 1
 
     # metodo chiamato per save(). Non uso repr() come per il modello
@@ -268,14 +315,12 @@ class AdamV3:
                     # per ogni elemento della lista
                     for i in range(0, len(value)):
                         # porto in sicurezza il tensore su cpu e lo memorizzo
-                        state_dict[f"state.{attr}<{i}>"] = value[i].detach().clone().to('cpu').data
+                        state_dict[f"state.{attr}<{i}>"] = value[i].detach().clone().to('cpu')._data
                 else:
                     # e' un attributo interno che non e' una lista di tensors
                     state_dict[f"state.{attr}"] = value
         return state_dict
-    
 
-import numpy as np
 
 # Adaptive Moment Estimation
 class AdamV4:
@@ -293,22 +338,22 @@ class AdamV4:
         # lista di [param, m, v] e invece m e v sono vettori con stessa shape
         # forse sarebbe meglio creare tre array separati ed iterarli con zip...
         self.params = list(params)
-        self.lr = Tensor(lr).data
-        self.beta1 = Tensor(beta1).data#, dtype=float16).data
-        self.beta2 = Tensor(beta2).data#, dtype=float16).data
-        self.eps = Tensor(eps).data
+        self.lr = Tensor(lr)._data
+        self.beta1 = Tensor(beta1)._data#, dtype=float16)._data
+        self.beta2 = Tensor(beta2)._data#, dtype=float16)._data
+        self.eps = Tensor(eps)._data
 
         # n_esimo aggiornamento (t)
         # NOTE: OCCHIO che i Tensor che ricevono un np.array diventano tensori
         # su cpu a prescindere dai global settings! (ED E' GIUSTO COSI')
         self.iteration = 1 if _iteration is None else _iteration
-        self.m = [zeros_like(p).data for p in self.params] if _m is None else _m
-        self.v = [zeros_like(p).data for p in self.params] if _v is None else _v
+        self.m = [zeros_like(p)._data for p in self.params] if _m is None else _m
+        self.v = [zeros_like(p)._data for p in self.params] if _v is None else _v
 
     
     def zero_grad(self, set_to_none=True):
         for param in self.params:
-            param._grad = None if set_to_none else param._device.zeros(param._grad.shape, param.data.dtype)
+            param._grad = None if set_to_none else param._device.zeros(param._grad.shape, param._data.dtype)
 
 
     def step(self):
@@ -337,8 +382,8 @@ class AdamV4:
             assert v_hat.dtype == float32
             assert self.eps.dtype == float32
 
-            #param.data -= self.lr * (m.data / beta1_t) / (v._device.sqrt(v.data / beta2_t) + self.eps)
-            param.data -= self.lr * m_hat / (v_hat**0.5 + self.eps) #+1e-4)
+            #param._data -= self.lr * (m._data / beta1_t) / (v._device.sqrt(v._data / beta2_t) + self.eps)
+            param._data -= self.lr * m_hat / (v_hat**0.5 + self.eps) #+1e-4)
         self.iteration += 1
 
     # metodo chiamato per save(). Non uso repr() come per il modello
@@ -402,7 +447,7 @@ class AdamV4:
                     # per ogni elemento della lista
                     for i in range(0, len(value)):
                         # porto in sicurezza il tensore su cpu e lo memorizzo
-                        state_dict[f"state.{attr}<{i}>"] = value[i].detach().clone().to('cpu').data
+                        state_dict[f"state.{attr}<{i}>"] = value[i].detach().clone().to('cpu')._data
                 else:
                     # e' un attributo interno che non e' una lista di tensors
                     state_dict[f"state.{attr}"] = value
@@ -412,42 +457,35 @@ class AdamV4:
 
 # Adaptive Moment Estimation
 class AdamV5(Optimizer):
-    __slots__ = ("params", "lr", "beta1", "beta2", "eps", "iteration", "m", "v")
+    __slots__ = ("beta1", "beta2", "eps", "iteration", "m", "v")
     # se vuoi capire bene come funziona devi prima vederti RMSPropr e Momentum
 
-    def __init__(self, params: Generator[Tensor], lr: float=0.001, beta1: float=0.9, beta2: float=0.999, eps: float=1e-8, _iteration: int=None, _m: list=None, _v: list=None) -> None:
+    def __init__(self, params: Generator[Tensor], lr: float=0.001, beta1: float=0.9, beta2: float=0.999, eps: float=1e-8) -> None:
         '''
-        Parameters:
-            lr: stepsize
-            beta1, beta2: exponential decay rates for the momentum estimates
+        Args:
+            - lr (float): stepsize
+            - beta1, beta2 (float): exponential decay rates for the momentum estimates
         '''
-        self.params = list(params)
-        # non ho bisogno di fare Tensor(lr).data perche' gli scalari
+        super().__init__(params, lr)
+
+        # non ho bisogno di fare Tensor(beta1)._data perche' gli scalari
         # vengono passati come arg del kernel
-        self.lr = lr
         self.beta1 = beta1
         self.beta2 = beta2
         self.eps = eps
 
         # n_esimo aggiornamento (t)
-        # NOTE: OCCHIO che i Tensor che ricevono un np.array diventano tensori
-        # su cpu a prescindere dai global settings! (ED E' GIUSTO COSI')
-        self.iteration = 1 if _iteration is None else _iteration
-        self.m = [zeros_like(p) for p in self.params] if _m is None else _m
-        self.v = [zeros_like(p) for p in self.params] if _v is None else _v
+        self.iteration = 1
+        self.m = [zeros_like(p)._data for p in self.params]
+        self.v = [zeros_like(p)._data for p in self.params]
 
-    
-    def zero_grad(self, set_to_none=True):
-        for param in self.params:
-            param._grad = None if set_to_none else param._device.zeros(param._grad.shape, param.data.dtype)
+    # funzioni introdotte per Adam8bit, cosi' posso riciclare .step()
+    def _load_moments(self, i) -> tuple[ArrayType, ArrayType]:
+        return self.m[i], self.v[i]
 
-    # funzioni introdotte per Adam8bit, cosi' posso ereditare
-    def _load_moments(self, i):
-        return self.m[i].data, self.v[i].data
-
-    def _store_moments(self, i, m, v):
-        self.m[i].data = m
-        self.v[i].data = v
+    def _store_moments(self, i: int, m: ArrayType, v: ArrayType) -> None:
+        self.m[i]= m
+        self.v[i] = v
 
     def step(self):
         # precalcolo i termini fuori dal loop anziche' ad ogni iteraz.
@@ -479,7 +517,7 @@ class AdamV5(Optimizer):
             #assert v_hat.dtype == float32
             #assert self.eps.dtype == float32
 
-            param.data -= self.lr * m_hat / (v_hat**0.5 + self.eps)
+            param._data -= self.lr * m_hat / (v_hat**0.5 + self.eps)
 
             # Store updated optimizer states
             self._store_moments(i, m, v)
@@ -533,41 +571,32 @@ class Adam8bit(AdamV5):
     round(x[block] / s)
     seguita da un clip per far rientrare eventuali valori che andrebbero in overflow
     '''
-    
-    __slots__ = ("params", "lr", "beta1", "beta2", "eps", "iteration", "m", "v",
-                 "m_scales", "v_scales", "block_size")
+    __slots__ = ("m_scales", "v_scales", "block_size")
 
     
     def __init__(
             self, params: Generator[Tensor], lr: float=0.001, beta1: float=0.9,
-            beta2: float=0.999, eps: float=1e-8, _iteration: int=None,
-            _m: list=None, _v: list=None, block_size: int=4096,
-            _m_scales: list = None, _v_scales: list = None) -> None:
-        '''
-        Parameters:
-            lr: stepsize
-            beta1, beta2: exponential decay rates for the momentum estimates
-        '''
-        # forse non mi conviene chiamare il vecchio init...
-        super().__init__(params, lr, beta1, beta2, eps, _iteration, _m, _v)
-        # casto subito m e v rispettivamente in int8 e uint8
-        # m e v hanno la stessa lunghezza
-        for i in range(0, len(self.m)):
+            beta2: float=0.999, eps: float=1e-8, block_size: int=4096
+        ) -> None:
+
+        super().__init__(params, lr, beta1, beta2, eps)
+        self.block_size = block_size
+
+        # casto m e v rispettivamente in int8 e uint8
+        for i in range(0, len(self.m)):     # m e v hanno la stessa lunghezza
             # m puo' assumere valori negativi -> signed
             self.m[i] = self.m[i].astype(int8)
             # v e' al quadrato -> solo positivi, unsigned
             self.v[i] = self.v[i].astype(uint8)
 
-        self.block_size = block_size
         self.m_scales = [ones(
-                ( (p.data.size + block_size - 1) // block_size, ),
-                dtype=float32).data for p in self.params
-            ] if _m_scales is None else _m_scales
-
+                ( (p._data.size + block_size - 1) // block_size, ),
+                dtype=float32)._data for p in self.params
+            ]
         self.v_scales = [ones(
-                ( (p.data.size + block_size - 1) // block_size, ),
-                dtype=float32).data for p in self.params
-            ] if _v_scales is None else _v_scales
+                ( (p._data.size + block_size - 1) // block_size, ),
+                dtype=float32)._data for p in self.params
+            ]
 
     # sovrascrivo i metodi di Adam
     def _load_moments(self, i):
@@ -604,11 +633,10 @@ class Adam8bit(AdamV5):
             v_sqrt, device, self.block_size, signed=False
         )
 
-
     # potrei valutare di renderlo accessibile con self per recuperare
     # la block size
     @staticmethod
-    def quantize_blockwise(x, device, block_size: int, signed: bool=True):
+    def quantize_blockwise(x: ArrayType, device, block_size: int, signed: bool=True):
         """
         Quantize a float32 array block-wise.
 
@@ -624,6 +652,7 @@ class Adam8bit(AdamV5):
             - s = max(v[block]/255)
             - q = clip(round(v[block]/s))
         """
+        #flat = x.to(float32).view(-1)
         flat = x.astype(float32, copy=False).reshape(-1)
 
         # forse per assurdo concviene tenerlo... se flat sta
@@ -673,7 +702,7 @@ class Adam8bit(AdamV5):
         x' = quantized_x[block] * scale[n_block]
 
         Args:
-            - q (np.ndarray | cp.ndarray): .data di m o v.
+            - q (np.ndarray | cp.ndarray): ._data di m o v.
         '''
         flat = q.reshape(-1)
         # se lo tolgo non ho piu' il valore che mi serve

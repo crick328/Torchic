@@ -5,7 +5,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
 from torchic import nn, Tensor, rand, set_default_device
-from torchic.nn.models.save_load import load_architecture, save, preview_safetensor, load_checkpoint
+from torchic.nn.save_load import load_architecture, save, preview_safetensor, load_checkpoint
 from torchic.tools.code_analysis.mem import get_nbytes
 import numpy as np
 

@@ -12,7 +12,7 @@ from torchic.tools.visualization.graphs import draw_graph
 import time
 import random
 import torchic
-from torchic.nn.models.save_load import save, load_architecture
+from torchic.nn.save_load import save, load_architecture
 from torchic.autograd.cuda.funct_cost import branch_time_estimator
 
 
@@ -89,8 +89,8 @@ model = nn.Sequential(
 #model.to(DEVICE)
 
 loss_fn = nn.MSELoss()
-optimizer = nn.optim.SGD(model.parameters(), lr=0.01)
-#optimizer = nn.optim.AdamV3(model.parameters(), lr=0.01)
+optimizer = optim.SGD(model.parameters(), lr=0.01)
+#optimizer = optim.AdamV3(model.parameters(), lr=0.01)
 N_BATCH = int(total_train_samples/BATCH_SIZE)
 
 

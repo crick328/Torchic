@@ -9,9 +9,9 @@ from torchic import set_num_backward_workers, set_time_threshold_ms
 from torchic.tools.visualization.graphs import draw_graph
 from torchic.tools.eval.text_scores import bleu_score
 from torchic.data.dataloaders.bilingual_dataloader import BilingualDataset, BilingualDataLoader
-from torchic.nn.optim import AdamV4
+from torchic.optim import AdamV4
 from torchic.nn.loss import CrossEntropyLoss
-from torchic.nn.models.save_load import save, load_checkpoint
+from torchic.nn.save_load import save, load_checkpoint
 from torchic.nn.models.transformer_copy import TransformerV2
 from torchic.tools.sequences import greedy_decode, pad_sequence
 from torchic.settings import set_seed

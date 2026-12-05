@@ -58,7 +58,7 @@ print(nn.Linear(height*width, 500))
 
 model.to(DEVICE)
 loss_fn = nn.MSELoss()
-#optimizer = nn.optim.SGD(model.parameters(), lr=0.01)
+#optimizer = optim.SGD(model.parameters(), lr=0.01)
 optimizer = optim.Adam(model.parameters(), lr=0.01)
 N_BATCH = int(total_train_samples/BATCH_SIZE)
 

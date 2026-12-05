@@ -4,7 +4,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
-from torchic import nn, Tensor
+from torchic import nn, Tensor, optim
 import numpy as np
 
 
@@ -32,7 +32,7 @@ model = nn.Sequential(
 
 model.to(DEVICE)
 loss_fn = nn.SELoss()
-optimizer = nn.optim.SGD(model.parameters(), lr=0.01)
+optimizer = optim.SGD(model.parameters(), lr=0.01)
 
 print(model.state_dict())
 

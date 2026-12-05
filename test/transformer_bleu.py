@@ -4,7 +4,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
-from torchic.nn.models.save_load import load_architecture
+from torchic.nn.save_load import load_architecture
 from torchic.data.dataloaders.bilingual_dataloader import causal_mask
 from torchic import Tensor
 from torchic.tools import helpers

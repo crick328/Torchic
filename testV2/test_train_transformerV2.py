@@ -11,9 +11,9 @@ from torchic.tools.visualization.graphs import draw_graph
 from torchic.tools.code_analysis.mem import get_nbytes
 from testV2.transformer_config import get_config
 from torchic.data.dataloaders.bilingual_dataloader import BilingualDataset, BilingualDataLoader
-from torchic.nn.optim import AdamV4
+from torchic.optim import AdamV4
 from torchic.nn.loss import CrossEntropyLoss
-from torchic.nn.models.save_load import save, load_checkpoint
+from torchic.nn.save_load import save, load_checkpoint
 from torchic.nn.models.transformer import create_transformer, TransformerV2
 from torchic.tools.sequences import greedy_decode
 from torchic.settings import set_seed

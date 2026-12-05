@@ -131,7 +131,7 @@ print(model)
 ```
 Models can be saved, previewed and loaded in a safe way thanks to the `safetensors` format:
 ```python
-from torchic.nn.models.save_load import save, load_architecture, preview_safetensor
+from torchic.nn.save_load import save, load, preview_safetensor
 
 save(model, filename="test_model")
 preview_safetensor("test_model.safetensors")
@@ -140,13 +140,35 @@ preview_safetensor("test_model.safetensors")
 #    linear0.weights (784, 100)      float64        
 #    linear2.bias    (10,)           float64        
 #    linear2.weights (100, 10)       float64 
-load_architecture("test_model")
+loaded = load("test_model")
 ```
+It can also be done in a more PyTorch-esque way and partially supports
+loads from PyTorch's state dicts:
+```python
+import torch
+import torchic
+from safetensors.torch import save_model
+from torchic.nn.save_load import load_safetensor
+
+torch_model = torch.nn.Sequential(
+    torch.nn.Linear(2, 2),
+    torch.nn.Softmax(0)
+)
+my_model = torchic.nn.Sequential(
+    torchic.nn.Linear(2, 2),
+    torchic.nn.Softmax(0)
+)
+
+save_model(torch_model, "torch_model.safetensors")
+state_dict = load_safetensors("torch_model.safetensors")
+my_model.load_state_dict(state_dict)
+```
+
 A complete example of training loop can be seen in [test_train_MNIST.py](./examples/test_train_MNIST.py).
 
 
 ### AMP
-To be written (and maybe add cosnet gif example somewhere?)
+To be documented (and maybe add cosnet gif example somewhere?)
 
 
 ## Performance
