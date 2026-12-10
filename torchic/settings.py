@@ -1,5 +1,6 @@
 import numpy as np
 import warnings
+import random
 
 
 try:
@@ -50,7 +51,7 @@ CONFIG = {
     },
     "grad_enabled": True,
     "mixed_precision": {
-        "enabled": False,
+        #"enabled": False,
         "use_brain_float": BRAIN_FLOAT_AVAILABLE,
         "dtype": bfloat16 if BRAIN_FLOAT_AVAILABLE else cp.float16
     }
@@ -161,7 +162,8 @@ def set_default_img_dir(directory: str) -> None:
 
 def set_seed(seed: int) -> None:
     CONFIG["seed"] = seed
-    
+
+    random.seed(seed)
     np.random.seed(seed)
     if CUPY_AVAILABLE:
         cp.random.seed(seed)
@@ -215,9 +217,3 @@ def get_mixed_precision_dtype() -> cp.dtype:
 
 def set_mixed_precision_dtype(dtype: cp.dtype) -> None:
     CONFIG["mixed_precision"]["dtype"] = dtype
-
-def is_mixed_precision_enabled() -> bool:
-    return CONFIG["mixed_precision"]["enabled"]
-
-def set_mixed_precision_enabled(flag: bool) -> None:
-    CONFIG["mixed_precision"]["enabled"] = flag

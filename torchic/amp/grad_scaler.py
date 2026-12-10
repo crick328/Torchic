@@ -1,5 +1,4 @@
 from typing import TYPE_CHECKING
-from torchic.amp import wrappers
 #if TYPE_CHECKING:
 from torchic.cuda_tensor import Tensor
 from torchic.settings import CUPY_AVAILABLE
@@ -73,10 +72,6 @@ class GradScaler:
         # di backprop
         #if CUPY_AVAILABLE:
             #cp.cuda.get_current_stream().synchronize()
-        # NOTE: QUA e' dove voglio resettare la amp_cache
-        # questo pero' devo farlo anche con i bfloat!
-        # sposterei questo reset in Optimizer.zer_grad()
-        wrappers.amp_cache = {}
 
         for param in optim.params:
             #print(param._device, type(param._grad), print(param._grad))

@@ -10,5 +10,6 @@ from torchic.nn.models.sequential import Sequential
 from torchic.nn.models.transformer import *
 from torchic.nn.models import transformer
 from torchic.nn import models
+from torchic.nn.save_load import save, load, load_safetensors, get_epoch
 # TMP per testing save/load 2.0
 from LLM.model import LanguageTransformer

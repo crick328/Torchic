@@ -1,6 +1,6 @@
 from torchic.settings import CONFIG, CUPY_AVAILABLE, get_current_backend
 from typing import Callable, Optional, Union, Any, overload
-from torchic.dtypes import choose_dtype, DTYPE_MAP_V2
+from torchic.dtypes import DTYPE_MAP_V2
 import torchic.autograd.functions as back_op
 from torchic.autograd.backprop import start_backprop
 from torchic.amp import autocast_operation
@@ -891,6 +891,22 @@ class Tensor:
         
         output.register_backward_if_needed(back_op.ToCopyBackward, self, device, dtype)
         return output
+
+    def item(self) -> float:
+        '''
+        Assuming self has only 1 entry, returns it as Python
+        type. If self has more than one value, you should use
+        .tolist()
+        '''
+        if self._data.size != 1:
+            raise RuntimeError(
+                ".item() only works for tensors with one element. " \
+                "For other cases, use .tolist()"
+            )
+        return self._data.item()
+
+    def tolist(self) -> list[float]:
+        return self._data.tolist()
 
     def numpy(self, force: bool=True) -> np.ndarray:
         if self.device == "cpu":

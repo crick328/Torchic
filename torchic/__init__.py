@@ -4,7 +4,7 @@ from torchic.settings import get_default_dtype
 # cuda settings
 from torchic.settings import set_num_backward_workers, set_time_threshold_ms, set_seed
 # AMP settings
-from torchic.settings import use_brain_float, set_mixed_precision_enabled
+from torchic.settings import use_brain_float
 from torchic.cuda_tensor import Tensor
 from torchic.tools.helpers import tensor, rand, randint, ones, zeros, zeros_like
 from torchic import nn

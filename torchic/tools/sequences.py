@@ -1,5 +1,6 @@
 from torchic.cuda_tensor import Tensor
 from torchic.tools.helpers import cat, max
+from torchic import no_grad
 
 
 def pad_sequence(seq: Tensor, target_len: int, pad_token: Tensor) -> Tensor:
@@ -61,6 +62,44 @@ def greedy_decode(model, source, source_mask, tokenizer_tgt, max_len, use_dec_ma
     #print(f"DECODER IN: {decoder_input._data}, {decoder_input.shape()}")
     return decoder_input.squeeze(0), raw_output
 
+
+def LM_greedy_decode(model, tokenizer, max_len):
+    speaker_id = tokenizer.token_to_id("<|speaker|>")
+    eot_id = tokenizer.token_to_id("<|eot|>")
+
+    logits_history = []
+
+    # Input iniziale del decoder: <|speaker|>
+    decoder_input = Tensor([[speaker_id]])
+
+    # do-while
+    with no_grad():
+        while True:
+            prob = model(decoder_input)
+            # Prendiamo i logits dell'ultimo token
+            prob = prob[:, -1, :]  # (B, vocab_size)
+            logits_history.append(prob)
+
+            # Greedy decoding
+            _value, next_token = max(prob, dim=1)
+
+            # Aggiungo il token generato alla sequenza
+            print(prob.shape(), decoder_input.shape(), Tensor([next_token]).shape())
+            decoder_input = cat(
+                [decoder_input, Tensor([next_token])],
+                dim=1
+            )
+
+            # Controllo lunghezza massima
+            if decoder_input.shape()[1] == max_len:
+                break
+
+            # Controllo EOT
+            if next_token == eot_id:
+                break
+
+    raw_output = cat(logits_history, dim=0)
+    return decoder_input.squeeze(0), raw_output
 
 
 def create_pad_mask(padded_sequence: Tensor, pad_token: Tensor) -> Tensor:

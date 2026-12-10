@@ -201,6 +201,7 @@ def autocast_operation(funct):
     # saranno trattate come diverse
     
     if funct.__qualname__ not in seen_functions:
+        # scores da scrivere in un file md
         print(f"{funct.__qualname__} safe? {is_safe_in_float16(funct)}")
         # al momento mi baso solo sul classificatore automatico che
         # e' l'obiettivo finale, non voglio mica inserirle a mano.

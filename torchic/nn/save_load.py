@@ -188,3 +188,12 @@ def load(filename: str="checkpoint", params_for_optim: Generator=None) -> nn.Mod
     obj = from_config(config, params_for_optim)
     obj.load_state_dict(state_dict)
     return obj
+
+# ad cazzum
+def get_epoch(filename: str="checkpoint") -> int:
+    with safe_open(f"{filename}.safetensors", framework="np") as f:
+        metadata = json.loads(f.metadata())
+
+    if "epoch" in metadata.keys():
+        return metadata["epoch"]
+    return 0

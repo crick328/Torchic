@@ -8,7 +8,6 @@ from torchic.settings import CUPY_AVAILABLE, CONFIG
 if CUPY_AVAILABLE:
     import cupy as cp
     from torchic.autograd.cuda.cuda_pools import stream_ring_pool, event_pool
-import random
 import numpy as np
 
 # RULES OF THUMB:
@@ -158,60 +157,6 @@ class BackwardFunction:
 
             stream.record(partial_grad_ready_event)
             self.partial_grad_events[stream] = partial_grad_ready_event
-
-
-    '''
-    def __accumulate_grad(self, grad: ArrayType, stream: cp.cuda.Stream, using_cuda: bool) -> None:
-        """
-        Safely accumulates the given gradient contribution.
-
-        Args:
-            grad (ArrayType): the gradient to accumulate
-            stream (cp.cuda.Stream): tye CUDA stream that is working on it.
-                `None` is used if on CPU.
-
-        Gradient contributions are stored in the attribute `grad_buffer`, which is
-        a dict containing key-value pairs `{stream_id: respective_gradient}`.
-        Everytime a stream add a contribution, a new entry on the dict is created.
-        This approah allows to avoid data corruption (for example when trying
-        to add a gradient with a partially compute one) and race conditions.
-
-        An in-place sum is used only if not using stream or if it is the
-        null stream because its implicitly synchronized with the CPU and
-        all the other streams.
-        When training on cpu, then `grad_buffer` will be `{None: accumulated_grad}`
-        because no stream is used (`stream=None`) and so the accumulation can
-        be in-place.
-        """
-        # se sono su CPU, stream e' None
-        # prima metto il grad, poi registro l'evento
-
-        # se è la prima volta che questa stream fornisce un contributo
-        if stream not in self.grad_buffer:
-            # aggiungo il primo contributo
-            self.grad_buffer[stream] = grad
-        # se ho una stream, non e' la null e ha gia' dato un contributo
-        elif using_cuda and stream is not stream_ring_pool.null_stream:
-            # aggiungo separatamente gli altri contributi per
-            # evitare somme in-place su dati non ancora pronti
-            self.grad_buffer[f"{stream}_{random.random()}"] = grad
-        # se non sto usando stream o sto usando la null
-        else:
-            # posso sommare in-place
-            self.grad_buffer[stream] += grad
-            # non ho bisogno di eventi per la null o per CPU
-            return
-
-        # aggiorno l'evento per il nuovo gradiente parziale
-        # (aspettare il nuovo gia' implica aspettare il vecchio).
-        # La somma del gradiente accumulato avverra' sulla default_stream,
-        # ma le stream non possono aspettare i loro stessi eventi,
-        # quindi non ne creo uno per lei
-        if using_cuda and stream is not stream_pool.default_stream:
-            partial_grad_ready_event = event_pool.get_event()
-            stream.record(partial_grad_ready_event)
-            self.partial_grad_events[stream] = partial_grad_ready_event
-    '''
 
     def next_elems(self) -> Generator['Tensor']:
         '''
@@ -406,6 +351,67 @@ class DivBackward(BackwardFunction):
 
 
 class EmbeddingBackward(BackwardFunction):
+
+    def __call__(self, cr_grad):
+        x, weights = self.ctx
+
+        if not weights.requires_grad:
+            return None, None
+
+        device = weights._device
+
+        if cr_grad.dtype != weights.dtype:
+            cr_grad = cr_grad.astype(
+                weights.dtype, copy=False
+            )
+
+        if weights._grad is None:
+            weights._grad = device.zeros(
+                weights._data.shape,
+                dtype=weights.dtype
+            )
+
+        # Flatten token indices.
+        ids = x._data.reshape(-1)
+
+        # Each token occurrence has one embedding gradient.
+        values = cr_grad.reshape(
+            -1, weights._data.shape[1]
+        )
+
+        if ids.size == 0:
+            return None, None
+
+        # 1. Stable sort by token ID.
+        order = device.argsort(ids, kind="stable")
+
+        sorted_ids = ids[order]
+        sorted_values = values[order]
+
+        # 2. Find the beginning of each segment.
+        starts = device.concatenate((
+            device.array([0], dtype=order.dtype),
+            device.where(
+                sorted_ids[1:] != sorted_ids[:-1]
+            )[0] + 1
+        ))
+
+        # 3. Obtain unique token IDs.
+        unique_ids = sorted_ids[starts]
+
+        # 4. Sum gradients belonging to each token.
+        sums = device.add.reduceat(
+            sorted_values,
+            starts,
+            axis=0
+        )
+
+        # 5. Each row is written exactly once.
+        weights._grad[unique_ids] += sums
+
+        return None, None
+
+class _EmbeddingBackward(BackwardFunction):
     '''
     NOTE: devo usare un add speciale perche' il gradiente e'
     particolare. x.data funge da lista di indici su cui sommare
@@ -743,7 +749,8 @@ class SqrtBackward(BackwardFunction):
         # d/dx = 1/(2*sqrt(x))
         #cr_grad *= 1/(2*x_sqrt)
         grad_x = 1/(2*x_sqrt)
-        grad_x *= cr_grad
+        #grad_x *= cr_grad
+        grad_x = grad_x*cr_grad
         return grad_x, None
     
 
