@@ -351,67 +351,67 @@ class DivBackward(BackwardFunction):
 
 
 class EmbeddingBackward(BackwardFunction):
+    '''
+    L'implementazione precedente di add.at() garantiva l'atomicita',
+    ma non l'ordine della somma. Tuttavia, in fp, la somma **NON 
+    e' associativa** perche' siamo a precisione finita.
+                    (a+b)+c =/= a+(b+c)
+    Quando la stessa riga riceveva piu' gradienti (lo stesso token
+    appariva piu' volte), venivano sommati in ordine arbitrario, 
+    accumulando piccoli errori rispetto al gradiente teorico.
+    
+    Il fix si basa su una singola idea: fare una singola somma per riga.
+    In questo modo non importa in che ordine vengono sommati i gradienti
+    finali, tanto operano su righe differenti.
+    La funzione che si occupa di sommare i gradienti della stessa riga,
+    .reduceat(), parrebbe avere un comportamento deterministico dai test,
+    percio' si risolve il problema.
+    '''
 
     def __call__(self, cr_grad):
         x, weights = self.ctx
 
-        if not weights.requires_grad:
-            return None, None
+        if weights.requires_grad:
+            device = weights._device
+            ids = x._data.reshape(-1)
 
-        device = weights._device
-
-        if cr_grad.dtype != weights.dtype:
-            cr_grad = cr_grad.astype(
-                weights.dtype, copy=False
+            # ogni riga ha un solo gradiente
+            values = cr_grad.reshape(
+                -1, weights._data.shape[1]
             )
 
-        if weights._grad is None:
-            weights._grad = device.zeros(
-                weights._data.shape,
-                dtype=weights.dtype
+            # ordino gli indici e li uso per ordinare i contributi
+            # dei gradienti. In questo modo avro' blocchi di gradienti
+            # che dovranno contribuire alla stessa riga
+            order = device.argsort(ids, kind="stable")
+            sorted_ids = ids[order]
+            sorted_values = values[order]
+
+            # trovo le posizioni in cui cambia la riga (token)
+            # destinataria del gradiente. Esempio:
+            # sorted_ids = [2, 2, 5, 5, 5, 8]
+            # starts     = [0,    2,       5]
+            starts = device.concatenate((
+                device.array([0], dtype=order.dtype),
+                device.where(
+                    sorted_ids[1:] != sorted_ids[:-1]
+                )[0] + 1
+            ))
+            unique_ids = sorted_ids[starts]
+
+            # sommo i gradienti che finiranno nella stessa riga
+            sums = device.add.reduceat(
+                sorted_values,
+                starts,
+                axis=0
             )
 
-        # Flatten token indices.
-        ids = x._data.reshape(-1)
-
-        # Each token occurrence has one embedding gradient.
-        values = cr_grad.reshape(
-            -1, weights._data.shape[1]
-        )
-
-        if ids.size == 0:
-            return None, None
-
-        # 1. Stable sort by token ID.
-        order = device.argsort(ids, kind="stable")
-
-        sorted_ids = ids[order]
-        sorted_values = values[order]
-
-        # 2. Find the beginning of each segment.
-        starts = device.concatenate((
-            device.array([0], dtype=order.dtype),
-            device.where(
-                sorted_ids[1:] != sorted_ids[:-1]
-            )[0] + 1
-        ))
-
-        # 3. Obtain unique token IDs.
-        unique_ids = sorted_ids[starts]
-
-        # 4. Sum gradients belonging to each token.
-        sums = device.add.reduceat(
-            sorted_values,
-            starts,
-            axis=0
-        )
-
-        # 5. Each row is written exactly once.
-        weights._grad[unique_ids] += sums
-
+            # aggiorno le singole righe con il rispettivo
+            # gradiente complessivo
+            weights._grad[unique_ids] += sums
         return None, None
 
-class _EmbeddingBackward(BackwardFunction):
+class BrokenEmbeddingBackward(BackwardFunction):
     '''
     NOTE: devo usare un add speciale perche' il gradiente e'
     particolare. x.data funge da lista di indici su cui sommare
@@ -439,7 +439,6 @@ class _EmbeddingBackward(BackwardFunction):
             if weights._grad is None:
                 weights._grad = weights._device.zeros(weights._data.shape, dtype=weights.dtype)
             # richiede un aggiornamento speciale
-            #weights._grad[x._data] += cr_grad
             weights._device.add.at(weights._grad, x._data, cr_grad)   
 
         # pytorch ha della logica per x?
