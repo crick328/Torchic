@@ -14,22 +14,24 @@ from settings import get_settings
 
 from torchic import nn, optim
 from torchic.amp import autocast
+from torchic.amp.grad_scaler import GradScaler
 from tqdm import tqdm
 # eval
 from torchic.tools.sequences import LM_greedy_decode
 from torchic.tools.eval.text_scores import bleu_score
 from torchic.tools.visualization.graphs import draw_graph
+from torchic.tools.code_analysis.mem import graph_memory_usage
 
 
 
 MODEL_CHECKPOINT = None
 OPTIM_CHECKPOINT = None
-ACCUM_BATCH = 2     # devo usarla per rappresentare gli step di warmup
-ENABLE_AMP = False
-USE_BFLOAT16 = True
+ACCUM_BATCH = 8     # devo usarla per rappresentare gli step di warmup
+SCALING_FACTOR = 2.0**14
+ENABLE_AMP = True
+USE_BFLOAT16 = False
 STREAMS = 0
-N_EVAL_EXAMPLES = 1
-EPOCHS = 20
+EPOCHS = 40
 SETTINGS = get_settings()
 
 torchic.set_default_precision(32)
@@ -43,9 +45,13 @@ accum_batch_tensor = nn.Tensor(ACCUM_BATCH)
 
 # NOTE: il seed ha problemi: qualcosa sfugge al seed perche' i training
 # NON sono replicabili
+# -> il problema e' EmbeddingBackward. Non e' legato ad accum_batch o
+#    weight tying e il problema sparisce su CPU
 # NOTE:
-# - vedere se c'e' non determinismo su MNIST e su Transformer + cpu
 # - implementare step count tramite _step
+# - gradient clipping
+# - logica che, ad ogni training, salva metrics plot, hyperparams, ecc
+# - raddoppiare le heads pesa tantissimo, strano...
 
 
 # ==== Gestione di dataset e dataloader ====
@@ -65,9 +71,9 @@ dataset = dataset["train"].train_test_split(
     test_size=0.08,
     seed=SETTINGS["seed"]
 )
-train = Dataset(dataset['train']).subset(0.1, seed=SETTINGS["seed"])
+train = Dataset(dataset['train'])#.subset(0.02, seed=SETTINGS["seed"])
 test = Dataset(dataset['test'])
-print(test.__len__())
+#print(test.__len__())
 train_dataloader = CausalLMDataLoader(train, batch_size=SETTINGS["batch_size"], pad_token_id=0)
 test_dataloader = CausalLMDataLoader(test, batch_size=SETTINGS["batch_size"], pad_token_id=0)
 
@@ -92,23 +98,25 @@ else:
         allow_fusion=SETTINGS["allow_fusion"]
     )
     initial_epoch = 0
-print(model.number_of_params())
+print(f"Numero di parametri: {model.number_of_params()}")
 
 if OPTIM_CHECKPOINT:
     optimizer = nn.load(OPTIM_CHECKPOINT, model.parameters())
 else:
-    #optimizer = optim.Adam8bit(model.parameters(), lr=SETTINGS["lr"])
-    optimizer = optim.AdamV5(model.parameters(), lr=SETTINGS["lr"])
+    optimizer = optim.Adam8bit(model.parameters(), lr=SETTINGS["lr"], block_size=2048)
+    #optimizer = optim.AdamV5(model.parameters(), lr=SETTINGS["lr"])
 
 
 loss_fn = torchic.nn.CrossEntropyLoss(ignore_index=tokenizer.token_to_id("<|pad|>"), label_smoothing=SETTINGS["label_smoothing"])
+scaler = GradScaler(SCALING_FACTOR) if ENABLE_AMP and not USE_BFLOAT16 else None
 amp_ctx = autocast if ENABLE_AMP else torchic.enable_grad
 
 
 # ==== Training loop ====
 
 step = 0
-
+# print(len(dataset)) # fa schifo, dice 2
+print(f"Numero di aggiornamenti per epoca: {1022/SETTINGS['batch_size'] / ACCUM_BATCH}")
 
 for epoch in range(initial_epoch, EPOCHS):
     model.train()
@@ -138,17 +146,20 @@ for epoch in range(initial_epoch, EPOCHS):
         #targets_pad_mask = batch["pad_mask"][:, 1:]
 
         preds: torchic.Tensor
-        logits = model(x, x_pad_mask)
-        # NOTE: da capire meglio
-        # non ho .flatten() :(
-        # (batch, seq_len, vocab_size) -> (batch * seq_len, vocab_size)
-        loss = loss_fn(
-            #logits.view(-1, SETTINGS["vocab_size"]),
-            logits.view(-1, logits.size(-1)),
-            targets.view(-1)
-        )
+        with amp_ctx():
+            logits = model(x, x_pad_mask)
+            # NOTE: da capire meglio
+            # non ho .flatten() :(
+            # (batch, seq_len, vocab_size) -> (batch * seq_len, vocab_size)
+            loss = loss_fn(
+                #logits.view(-1, SETTINGS["vocab_size"]),
+                logits.view(-1, logits.size(-1)),
+                targets.view(-1)
+            )
 
-        #batch_iterator.set_postfix({"loss": f"{loss.data : 6.3f}"})
+        #print(f"\nseq_len: {len(batch['input_ids'][-1])}, {graph_memory_usage(loss)}")
+        #draw_graph(loss, format="svg")
+        #exit()
 
         total_epoch_loss += loss.item()
         batch_iterator.set_postfix({
@@ -156,15 +167,24 @@ for epoch in range(initial_epoch, EPOCHS):
             "avg": f"{total_epoch_loss / num_batches:.3f}" # media corrente
         })
 
-        #draw_graph(logits, format="svg")
-        (loss/accum_batch_tensor).backward()
+        #(loss/accum_batch_tensor).backward()
+        mean_loss =  loss/accum_batch_tensor
+        if scaler:
+            scaler.scale(mean_loss).backward()
+        else:
+            mean_loss.backward()
         
         if num_batches % ACCUM_BATCH == 0 or num_batches == len(batch_iterator):
             step += 1
             if SETTINGS["warmup_steps"] != -1:
                 dynamic_lr = SETTINGS["embedding_dim"]**-0.5 * min(step**-0.5, step * SETTINGS["warmup_steps"]**-1.5)
                 optimizer.lr = dynamic_lr
-            optimizer.step()
+
+            if scaler:
+                scaler.step(optimizer)
+                scaler.update()
+            else:
+                optimizer.step()
             optimizer.zero_grad()
 
     
@@ -194,7 +214,7 @@ for epoch in range(initial_epoch, EPOCHS):
         )
 
         # predicted_tokens
-        model_out, raw_out = LM_greedy_decode(model, tokenizer, 100)#SETTINGS["seq_len"])
+        model_out, raw_out = LM_greedy_decode(model, tokenizer, "Kurisu", 100)#SETTINGS["seq_len"])
 
         #print(raw_out.shape())
         # predicted text

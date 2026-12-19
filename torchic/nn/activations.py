@@ -5,7 +5,7 @@
 from torchic.cuda_tensor import Tensor
 import torchic.autograd.functions as back_op
 from torchic.amp import autocast_operation
-from torchic.nn.module import ForceSlots
+from torchic.force_slots import ForceSlots
 
 
 # perche' mi serve capire se una classe e' cosa.

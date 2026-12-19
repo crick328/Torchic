@@ -31,6 +31,13 @@ def wrapper_act_funct(func, safeness):
         return func(self, x)
     return cast_if_needed
 
+def wrapper_loss_funct(func, safeness):
+    def cast_if_needed(self, x, y):
+        x = _manage_arg_dtype(x, safeness)
+        y = _manage_arg_dtype(y, safeness)
+        return func(self, x, y)
+    return cast_if_needed
+
 # RAFFAZZONATA
 def generic_wrapper(func, safeness):
     def cast_if_needed(self, *args, **kwargs):
@@ -54,7 +61,13 @@ def _manage_arg_dtype(arg: 'Tensor', safeness: int) -> 'Tensor':
         it can be saved for future forwards, but gets cleaned
         when `Optimizer.zero_grad()` is called.
     '''
-    if not arg.device == "cuda":
+    # non gestisco tensori su CPU e nemmeno interi. Quest'accortezza e' stata
+    # introdotta per CrossEntropyLoss.__call__(), in quanto "target" deve
+    # essere un intero e quindi non va castato. In generale, mi
+    # pare una buona practice quella di ignorare gli interi. Tanto non
+    # possono richiedere il gradiente e al massimo vengono gestiti
+    # dalla type promotion
+    if not arg.device == "cuda" or arg.dtype.kind == 'i' or arg.dtype.kind == 'u':
         return arg
     
     match safeness:
@@ -63,42 +76,25 @@ def _manage_arg_dtype(arg: 'Tensor', safeness: int) -> 'Tensor':
             casted = arg.to(float32)
         
         # per il momento non faccio nulla con le funzioni neutre
-        case 0: pass
+        #case 0: pass
 
-        case 1|2:
+        case 0|1|2:
             # devo lavorare in fp16
-
-            # non ha senso salvare in cache tensori intermedi
-            # che sono da buttare al prossimo forward, percio'
-            # mi assicuro che siano leaf
-            if USE_CACHE and arg.is_leaf and arg.requires_grad:
-                tensor_id = id(arg)
-
-                if tensor_id not in amp_cache.keys():
-                    # cache miss
-                    #print(f"MISS: {tensor_id}")
-                    # mantengo i parametri originali in fp32 e faccio il calcolo
-                    # con una copia in fp16
-                    casted = arg.clone().to(CONFIG["mixed_precision"]["dtype"])
-                    amp_cache[tensor_id] = casted
-                else:
-                    # cache hit
-                    #print("HIT")
-
-                    # riassegno la backward (altrimenti i gradienti
-                    # rimarrebbero nei tensori fp16, verrebbero accumulati
-                    # in fp16 e dovrei copiarli uno ad uno nei master prima
-                    # di chiamare .step()) e restituisco il tensore in cache
-                    casted = amp_cache[tensor_id]
-                    casted.register_backward_if_needed(back_op.ToCopyBackward, arg, arg.device, arg.dtype)
-                    
+            tensor_id = id(arg)
+            if tensor_id in amp_cache.keys():
+                casted = amp_cache[tensor_id]
+                # riassegno la backward in modo che i gradienti fluiscano
+                # organicamente nei master e vengano accumulati li' in float32
+                casted.register_backward_if_needed(back_op.ToCopyBackward, arg, arg.device, arg.dtype)
             else:
-                # converto direttamente (non inplace, ha backward)
-                # cosi' non mantengo il tipo originale (int, float, ecc),
-                # ma comunque dovrei vedere solo float perche' solo
-                # quelli possono richiedere un gradiente
+                # astype() crea un nuovo tensore, percio' non e'
+                # necessario usare .clone()
                 casted = arg.to(CONFIG["mixed_precision"]["dtype"])
-        
+
+                # non ha senso salvare in cache tensori intermedi che cambiano
+                # ad ogni forward, percio' mi assicuro che siano leaf
+                if USE_CACHE and arg.is_leaf and arg.requires_grad:
+                    amp_cache[tensor_id] = casted
         case _:
             raise RuntimeError(
                 f"I received a safeness level of {safeness}, which "

@@ -9,6 +9,7 @@ if CUPY_AVAILABLE:
     import cupy as cp
     from torchic.autograd.cuda.cuda_pools import stream_ring_pool, event_pool
 import numpy as np
+from torchic.force_slots import ForceSlots
 
 # RULES OF THUMB:
 # 1) i parent devono sempre occupare i primi due posti in ctx (per backpropagation)
@@ -35,7 +36,7 @@ import numpy as np
 
 
 
-class BackwardFunction:
+class BackwardFunction(metaclass=ForceSlots):
     '''
     Base class for all backward functions.
 
@@ -157,21 +158,6 @@ class BackwardFunction:
 
             stream.record(partial_grad_ready_event)
             self.partial_grad_events[stream] = partial_grad_ready_event
-
-    def next_elems(self) -> Generator['Tensor']:
-        '''
-        Allows to trace the backward graph.
-        Yields the parent tensor(s).
-        '''
-        print("Sono next_elems(), depecrami!")
-        yield self.ctx[0]
-        
-        if len(self.ctx) > 1:
-            parent2 = self.ctx[1]
-            # devo sincerarmi che sia un tensore
-            #if getattr(parent2, "grad_fn", None):
-            if parent2.__class__.__name__ == "Tensor":
-                yield parent2
         
     def __call__(self, cr_grad: ArrayType) -> tuple[ArrayType, ArrayType]:
         raise NotImplementedError
@@ -204,7 +190,6 @@ class BackwardFunction:
         except AttributeError as e:
             #print(f"Qualcosa sta cancellando le backfun prima del dovuto: {e}")
             pass
-    
 
 
 # ===== Funzioni di Backward (Ordine alfabetico) =====
@@ -260,7 +245,7 @@ class CrossEntropyLossBackward(BackwardFunction):
         # Infatti, smoothed_target e' un vettore con eps/n_classes
         # su tutte le entrate e un termine aggiuntivo (1-eps)
         # solo sulla classe corretta. Mi basta sottrarre e via
-        probs_x: Tensor
+        log_probs_x: Tensor
         safe_target: ArrayType
         mask: ArrayType
         x, log_probs_x, safe_target, mask, label_smoothing = self.ctx
@@ -300,12 +285,30 @@ class ClampBackward(BackwardFunction):
         x: 'Tensor'
         x, min_value, max_value = self.ctx
 
-        #cr_grad *= ((x._data >= min_value) & (x._data <= max_value))
-        # tanto a priori numpy li promuoverebbe da bool a fp32. Tantovale
-        # esplicitare il casting e sfruttare la in-place
-        grad_x = ((x._data >= min_value) & (x._data <= max_value)).astype(np.float32)
-        grad_x *= cr_grad
+        #grad_x = ((x._data >= min_value) & (x._data <= max_value)).astype(x.dtype)
+        #grad_x *= cr_grad
+        #return grad_x, None
+        mask = ((x._data >= min_value) & (x._data <= max_value))
+        return cr_grad * mask, None
+
+    # NOTE: mooolto interessante! In funzioni non compute bound, posso fondere
+    # tante piccole operazioncine in un unico kernel per risparmiare tempo
+    # e allocazioni intermedie lanciandone uno solo anziche' N!
+    # Bisogna indagare ed eventualmente renderlo agnostico, ma figo!
+    '''
+    def __call__(self, cr_grad: ArrayType) -> None:
+        x: 'Tensor'
+        x, min_value, max_value = self.ctx
+
+        grad_x = self._clip_backward_kernel(x._data, cr_grad, min_value, max_value)
         return grad_x, None
+
+    @staticmethod
+    @cp.fuse()
+    def _clip_backward_kernel(x_data, cr_grad, min_val, max_val):
+        zero = cr_grad.dtype.type(0)
+        return cp.where((x_data >= min_val) & (x_data <= max_val), cr_grad, zero)
+    '''
 
 
 class CloneBackward(BackwardFunction):
@@ -350,6 +353,7 @@ class DivBackward(BackwardFunction):
         return grad_x, grad_y
 
 
+# rompe draw_graph()...
 class EmbeddingBackward(BackwardFunction):
     '''
     L'implementazione precedente di add.at() garantiva l'atomicita',
@@ -369,6 +373,9 @@ class EmbeddingBackward(BackwardFunction):
     '''
 
     def __call__(self, cr_grad):
+        x: "Tensor"
+        weights: "Tensor"
+        x, weights = self.ctx
         x, weights = self.ctx
 
         if weights.requires_grad:
@@ -406,6 +413,11 @@ class EmbeddingBackward(BackwardFunction):
                 axis=0
             )
 
+            if weights._grad is None:
+                weights._grad = weights._device.zeros(
+                    weights._data.shape, 
+                    dtype=weights.dtype
+                )
             # aggiorno le singole righe con il rispettivo
             # gradiente complessivo
             weights._grad[unique_ids] += sums

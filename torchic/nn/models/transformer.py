@@ -31,7 +31,7 @@ from torchic.nn.models.sequential import Sequential
 from torchic.nn.activations import ReLU, Softmax
 from torchic.nn.layers. linears import Linear, Embedding, Dropout
 from torchic.nn.initializers import xavier_uniform, normal
-from torchic.dtypes import float32
+from torchic.dtypes import float32, float16
 import warnings
 import re
 
@@ -267,16 +267,26 @@ class MultiHeadAttention(Module):
         While the softmax is primarily used for normalization and numerical stability, it also introduces 
         interpretability, making it possible to understand which inputs the model is focusing on.
         '''
+        #print(f"Q: {q.dtype}, ctx: {q.grad_fn.ctx[0].dtype}")
+        #print(f"K: {k.dtype}, ctx: {k.grad_fn.ctx[0].dtype}")
+        #print(f"V: {v.dtype}, ctx: {v.grad_fn.ctx[0].dtype}")
 
         # (batch, head_num, seq_len, head_dim) --> (batch, head_num, seq_len_q, seq_len_k)
-        attn_weights = q.matmul(k.transpose(-2, -1)) / self.head_dim_sqrt
+        attn_weights = q.matmul(k.transpose(-2, -1))
+        #print(f"QK: {attn_weights.dtype}, ctx: {attn_weights.grad_fn.ctx[0].dtype, attn_weights.grad_fn.ctx[1].dtype}")
+        attn_weights = attn_weights * (1.0 / self.head_dim_sqrt)
+        # 5.8 GB -> 4.1!
+        #print(f"Scaled: {attn_weights.dtype}, ctx: {attn_weights.grad_fn.ctx[0].dtype, attn_weights.grad_fn.ctx[1].dtype}")
+
+
         # il clipping va applicato PRIMA della mask o la clippi e 
         # spacchi la softmax!
         if self.clip:
             # setto a min_value/max_value i valori fuori
             # dall'intervallo [min_value, max_value] per
             # stabilita' numerica
-            attn_weights = attn_weights.clamp_(-10, 10)
+            attn_weights = attn_weights.clamp(-10, 10)
+            #print(f"QK post clamp: {attn_weights.dtype}, ctx: {attn_weights.grad_fn.ctx[0].dtype}")
 
         if mask is not None:
             # NOTE: perche' si maschera con -inf prima della softmax
@@ -294,21 +304,28 @@ class MultiHeadAttention(Module):
             # matematicamente, certe ops non sono definite (-inf +inf, ecc.)
             # ho usato questo per il training del 20/12
             # NOTE: per float16 ci vuole -1e4
-            attn_weights = attn_weights.masked_fill(mask==False, -1e9)
+            attn_weights = attn_weights.masked_fill(mask==False, -1e4)#-1e9)
 
         # softmax solo sull'ultima dimensione
         # (batch x head_num x seq_len x seq_len)
         attn_weights = self.softmax(attn_weights)
+        #print(f"Softmax: {attn_weights.dtype}, ctx: {attn_weights.grad_fn.ctx[0].dtype}")
+        
 
         if self.dropout is not None:
             attn_weights = self.dropout(attn_weights)
+            #print(f"Droput: {attn_weights.dtype}, ctx: {attn_weights.grad_fn.ctx[0].dtype, attn_weights.grad_fn.ctx[1].dtype}")
+        
 
         if self.save_attn_weights:
             self._attn_weights = attn_weights
 
         # se vuoi visualizzare gli scores, devi farlo prima di questa matmul
         # (batch, head_num, seq_len, seq_len) -> (batch, head_num, seq_len, head_dim)
-        return attn_weights.matmul(v)
+        #return attn_weights.matmul(v)
+        attn_weights =  attn_weights.matmul(v)
+        #print(f"Output: {attn_weights.dtype}, ctx: {attn_weights.grad_fn.ctx[0].dtype, attn_weights.grad_fn.ctx[1].dtype}")
+        return attn_weights
     
     # NOTE: bisogna implementare la visualizzazione degli attn_scores (magari
     # prendi il codice da Ajay e non da Jamil)

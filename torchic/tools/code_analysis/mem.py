@@ -10,51 +10,96 @@ if CUPY_AVAILABLE:
 import sys
 
 
-
-def memory_estimator(cls, data_manager, dim):
+# anziche' usare i Python Ids, vado direttamente a recuperare
+# l'indirizzo di memoria. Tuttavia, non devo contare due volte le
+# views, quindi passo da un semplice .ptr a sta roba per risalire
+# all'indirizzo main e contarlo una sola volta e per bene (con
+# il suo dato di memoria)
+def storage_info(array: Tensor | ArrayType) -> tuple[tuple[str, int], int]:
     '''
-    cls: classe (np.array, cp.array, ecc.)
-    data_manager: float32, float16, np.float32, ecc.
-    dim: 0, (1,1), (4,1), (30,30)
-
-    all'interno devo avere un dict in cui è segnato il peso
-    di base di ogni classe e tipo
-
-    output: memoria occupata
+    Returns the pointer and the amount of memory used by the given
+    ndarray or Tensor. Pointers are paired with a string that
+    specifies the device in order to avoid addresses collisions
+    (it might happens that two tensors have the same adx but are on
+    different devices).
     '''
-    pass
+    if hasattr(array, "_data"):
+        array = array._data
 
+    # CuPy
+    if hasattr(array, "data") and hasattr(array.data, "mem"):
+        mem = array.data.mem
+        return ("cuda", int(mem.ptr)), int(mem.size)
 
-def total_memory_usage(model, root_tensor, optimizer):
-    # voglio misurare e rappresentare in percentuale il memory usage
-    # di optimizer, modello, tensori e tensori intermedi
-    # => devo aggiornare get_nbytes
+    # NumPy
+    if isinstance(array, np.ndarray):
+        base = array
+        while isinstance(base.base, np.ndarray):
+            base = base.base
 
-    def navigate_graph():
-        pass
+        ptr = int(base.__array_interface__["data"][0])
+        return ("cpu", ptr), int(base.nbytes)
 
-    
-    pass
+    raise TypeError(f"Unsupported array type: {type(array)}")
 
+def graph_memory_usage(root_tensor: Tensor) -> int:
+    substack = [root_tensor]
+    seen_ptrs = set()
+    ref_counts = {}
+    nbytes = 0
 
-def model_memory_usage(model):
-    pass
+    while len(substack) > 0:
+        tensor = substack.pop()
+        key, size = storage_info(tensor)
 
-def graph_memory_usage(root_tensor):
-    pass
+        # prendo i bytes del tensore
+        if key not in seen_ptrs:
+            seen_ptrs.add(key)
+            nbytes += size
+        
+        # stessa logica di backward
+        if not tensor.is_leaf:
+            grad_fn = tensor.grad_fn
+
+            # misuro i bytes del ctx
+            for saved in grad_fn.ctx:
+                # se non e' un tensore
+                # questo non filtra i tipi numpy, che compaiono
+                # come ctx di ToCopyBackward
+                #print(saved)
+                if (
+                    not hasattr(saved, "nbytes")
+                    or isinstance(saved, type)
+                    or np.issubdtype(saved.dtype, np.floating)
+                ):
+                    continue
+
+                key, size = storage_info(saved)
+                if key not in seen_ptrs:
+                    seen_ptrs.add(key)
+                    nbytes += size
+
+            if grad_fn.ref_count > 1:
+                # per non sporcare i valori di backward, ne faccio una
+                # copia e lavoro su quella
+                if grad_fn.id not in ref_counts.keys():
+                    ref_counts[grad_fn.id] = grad_fn.ref_count
+
+                # verifico la condizione originale sulla mia copia
+                if ref_counts[grad_fn.id] > 1:
+                    ref_counts[grad_fn.id] -= 1
+                    continue 
+
+            for parent in grad_fn.parents():
+                if parent is not None:
+                    substack.append(parent)
+    return nbytes
 
 def optimizer_memory_usage(optim, ignore_params: bool=True):
     pass
 
 
-
-def get_nbytes_V2(obj: ArrayType | Tensor | nn.Module | nn.ModuleList | Sequential | BackwardFunction) -> int:
-    size = 0
-
-    return size
-
-
-
+# Mi sa che e' codice obsoleto
 # NOTE: Non serve supportare le misure delle BackwardFunction perche'
 # i leaf tensor (cioe' quelli che passano qui) non hanno grad_fn
 def get_nbytes(obj: Tensor | nn.Module | nn.ModuleList | Sequential, _visited: set=None) -> int:
@@ -80,8 +125,8 @@ def get_nbytes(obj: Tensor | nn.Module | nn.ModuleList | Sequential, _visited: s
     elif isinstance(obj, dict):
         # considero sia chiavi che valori nei dizionari
         size += sum(get_nbytes(key, _visited) + get_nbytes(value, _visited) for key, value in obj.items())
-    elif isinstance(obj, Sequential):
-        size += sum(get_nbytes(module, _visited) for module in obj)
+    #elif isinstance(obj, Sequential):
+        #size += sum(get_nbytes(module, _visited) for module in obj)
     else:
         # allora si tratta di un Tensor, un Module (o qualcosa che eredita da lui)
         # o una BackwardFunction. Tutti e tre hanno sempre gli slots
@@ -95,11 +140,3 @@ def get_nbytes(obj: Tensor | nn.Module | nn.ModuleList | Sequential, _visited: s
             elif isinstance(attr, (Tensor, nn.Module)):
                 size += get_nbytes(attr, _visited)
     return size
-
-
-# non so dove metterlo per ora
-def main_tree_len(tensor: Tensor) -> int:
-    if tensor.grad_fn is not None:
-        for next_ten in tensor.grad_fn.next_elems():
-            pass
-        

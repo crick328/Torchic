@@ -1,7 +1,7 @@
 from torchic.cuda_tensor import Tensor
 from torchic.tools.helpers import zeros_like, ones
 from collections.abc import Generator
-from torchic.nn.module import ForceSlots
+from torchic.force_slots import ForceSlots
 from torchic.amp import wrappers
 import numpy as np
 import inspect
@@ -22,7 +22,7 @@ ArrayType = Union[np.ndarray, Optional['cp.ndarray']]
 
 
 class Optimizer(metaclass=ForceSlots):
-    __slots__ = ("params", "lr")
+    __slots__ = ("params", "lr", "step_count")
 
     def __init__(self, params: Generator[Tensor], lr: float):
         # NOTE: params continua a mantenere le reference ai tensori del
@@ -30,8 +30,13 @@ class Optimizer(metaclass=ForceSlots):
         # oggetti sono incapsulati all'interno di un oggetto mutabile (lista)
         self.params = list(params)      # usato in .zero_grad()
         self.lr = lr
+        self.step_count = 0             # N steps completati
 
     def step(self, *args, **kwargs) -> None:
+        self._step()
+        self.step_count += 1
+
+    def _step(self, *args, **kwargs) -> None:
         raise NotImplementedError
 
     def zero_grad(self, set_to_none=True) -> None:
@@ -459,6 +464,8 @@ class AdamV4:
 class AdamV5(Optimizer):
     __slots__ = ("beta1", "beta2", "eps", "iteration", "m", "v")
     # se vuoi capire bene come funziona devi prima vederti RMSPropr e Momentum
+    # Adam usa le **stime** del momento primo (media) e del momento secondo 
+    # ("varianza" non centrata)
 
     def __init__(self, params: Generator[Tensor], lr: float=0.001, beta1: float=0.9, beta2: float=0.999, eps: float=1e-8) -> None:
         '''

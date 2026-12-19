@@ -1,36 +1,9 @@
+from torchic.force_slots import ForceSlots
 from torchic.cuda_tensor import Tensor
 from collections.abc import Generator
 import warnings
 import inspect
 
-
-
-# Metaclass che forza l'uso di __slots__ e li estende automaticamente
-# Definisce come istanziano le classi che ereditano da lei
-class ForceSlots(type):
-    '''
-    `__slots__` are a powerful way to reduce an object's memory footprint and improve
-    attributes access time. The downside is that their inheritance is weird.
-    Child class inherits the slots, but they maintain their `__dict__` if
-    you don't declare again the `__slots__` (which they are inherited, but
-    "hidden" and not immediate to access).
-    For example, if I define `class Linear(Module)` without re-declaring the slots,
-    Linear would have a `__dict__` and I would lose all the advantages.
-    
-    This class fixes it.
-    It forces the `__slots__` on the child by intercepting the creation of the
-    instance and putting an empy tuple as slot, 
-    '''
-    # Aggiunge '_init_params' agli __slots__ esistenti, se presenti, senno' li crea
-    def __new__(cls, name, bases, classdict):
-        # prendo gli slots della classe che sto istanziando e aggiungo _init_params
-        # NOTE: potenzialmente farei che questo rimane vuoto e poi Module
-        # aggiunge _init_params
-        #classdict['__slots__'] = ('_init_params',) + classdict.get('__slots__', ())
-        #classdict['__slots__'] = classdict.get('__slots__', ())
-        # non fa nulla se la chiave esiste gia', senno' crea e assegna tupla
-        classdict.setdefault('__slots__', ())
-        return super().__new__(cls, name, bases, classdict)
 
 
 class Module(metaclass=ForceSlots):

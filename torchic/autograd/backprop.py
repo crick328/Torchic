@@ -215,7 +215,10 @@ def backpropagation(tensor, grad, stream=None, start_event=None) -> None:
         # se x ha richiesto il gradiente
         # NOTE: questi casting non si verificano mai, i gradienti
         # matchano nativamente i dtype dei parent
+        # ...chi me lo garantisce?
         if grad_x is not None:
+            # verifichiamo la nota...
+            #assert grad_x.dtype == parent_x.dtype, f"{grad_fn.id} {grad_x.dtype} != {parent_x.dtype}"
             # mi assicuro che grad e tensor abbiano lo stesso dtype
             if grad_x.dtype != parent_x.dtype:
                 #print(f"Casting su grad_x di {grad_fn.__str__()}, {parent_x.dtype}")

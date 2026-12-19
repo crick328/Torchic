@@ -63,14 +63,17 @@ def greedy_decode(model, source, source_mask, tokenizer_tgt, max_len, use_dec_ma
     return decoder_input.squeeze(0), raw_output
 
 
-def LM_greedy_decode(model, tokenizer, max_len):
+def LM_greedy_decode(model, tokenizer, starting_sentence, max_len):
     speaker_id = tokenizer.token_to_id("<|speaker|>")
     eot_id = tokenizer.token_to_id("<|eot|>")
+
+    ids = tokenizer.encode(starting_sentence).ids
+    ids.insert(0, speaker_id)
 
     logits_history = []
 
     # Input iniziale del decoder: <|speaker|>
-    decoder_input = Tensor([[speaker_id]])
+    decoder_input = Tensor([ids])
 
     # do-while
     with no_grad():
@@ -84,7 +87,7 @@ def LM_greedy_decode(model, tokenizer, max_len):
             _value, next_token = max(prob, dim=1)
 
             # Aggiungo il token generato alla sequenza
-            print(prob.shape(), decoder_input.shape(), Tensor([next_token]).shape())
+            #print(prob.shape(), decoder_input.shape(), Tensor([next_token]).shape())
             decoder_input = cat(
                 [decoder_input, Tensor([next_token])],
                 dim=1

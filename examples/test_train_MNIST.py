@@ -25,13 +25,13 @@ PROFILER = False
 INPLACE_RELU = True
 
 # CUDA settings
-ENABLE_AMP = False
+ENABLE_AMP = True
 USE_BFLOAT16 = False
 SCALING_FACTOR = 2.0**14 # 2.0**14
 STREAMS = 0
 
 # training settings
-EPOCHS = 2
+EPOCHS = 20
 BATCH_SIZE = 10000
 LR = 0.001 #0.001
 
@@ -40,8 +40,7 @@ torchic.set_default_precision(32)
 torchic.set_default_device(DEVICE)
 torchic.use_brain_float(USE_BFLOAT16)
 torchic.set_num_backward_workers(STREAMS)
-# non serve a un cazz
-torchic.set_mixed_precision_enabled(ENABLE_AMP)
+torchic.set_seed(42)
 
 
 train, test = get_MNIST_dataset()
@@ -59,16 +58,18 @@ height, width = 28, 28
 model = nn.Sequential(
     nn.Linear(height*width, 5000),
     nn.ReLU(INPLACE_RELU),
+    nn.Dropout(0.3),
     #nn.Linear(10000, 10000),
     #nn.ReLU(INPLACE_RELU),
     #nn.Linear(10000, 5000),
     #nn.ReLU(INPLACE_RELU),
     nn.Linear(5000, 10),
     # softmax sulla dimensione delle classi: l'ultima
-    #nn.Softmax(-1)
+    nn.Softmax(-1)
     #nn.Sigmoid()
 )
-
+#print(model.number_of_params())
+#model.train()
 loss_fn = nn.CrossEntropyLoss()
 
 
@@ -112,49 +113,19 @@ for epoch in range(0, EPOCHS):
         # (batch, 10)
         with amp_ctx():
             predicted = model(inputs)
-            if not predicted._device.isfinite(predicted._data).all():
-                print("Il NaN è apparso nel forward!")
-                
-            if ENABLE_AMP:
-                if USE_BFLOAT16:
-                    pass
-                    #assert predicted.dtype == torchic.bfloat16
-                else:
-                    pass
-                    #assert predicted.dtype == torchic.float16
-            #predicted = predicted.to(torchic.float32)
             # senno' la loss fa .data su un np.ndarray
-            #targets = torchic.Tensor(identity_matrix[batch["label"]])
             targets = torchic.Tensor(batch["label"])
-
+            # fa gia' .mean()
             loss = loss_fn(predicted, targets)
 
-
-        #draw_graph(loss, dpi=30)
-        #exit()
+            draw_graph(loss, format="svg", dpi=100)
+        
         if ENABLE_AMP and not USE_BFLOAT16:
-            #print(loss)
-            # la CELoss usa LogSoft, che e' safeness=-1
-            assert loss.dtype == torchic.float32, loss.dtype
             scaler.scale(loss).backward()
-
-            for name, param in model.parameters(with_names=True):
-                assert param.grad.dtype == float32
-                if not param._device.isfinite(param._grad).all():
-                    print(f"Il NaN è apparso nel grad di {name}!")
-
             scaler.step(optimizer)
             scaler.update()
         else:
-            # calcoli normali
-            #loss = loss.mean() # la loss fa gia' .mean()
-            loss.backward()
-
-            for name, param in model.parameters(with_names=True):
-                assert param.grad.dtype == float32
-                if not param._device.isfinite(param._grad).all():
-                    print(f"Il NaN è apparso nel grad di {name}!")
-
+            loss.backward() 
             optimizer.step()
         optimizer.zero_grad()
 

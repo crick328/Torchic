@@ -129,7 +129,7 @@ class CrossEntropyLoss:
         self.ignore_index = ignore_index
         self.eps = label_smoothing
 
-    #@autocast_operation
+    @autocast_operation
     def __call__(self, x: Tensor, target: Tensor) -> Tensor:
         '''
         This version accepts only a `target` which is an integer
@@ -139,17 +139,15 @@ class CrossEntropyLoss:
         use the `ignore_index` param.
         If you need OHE support, use the legacy version with `.funzione()`
         '''
+        #print(x.dtype, target.dtype)
         # questa NON puo' generare backprop, altrimenti creo un'altra
         # reference alla backward di x, creando quindi un ref_count
         # di 2 che non verra' MAI esaurito! In piu' perdi memoria.
         # Potrei fare copia-incolla delle due righe della softmax, ma
         # non mi piace per niente come idea. La logica deve essere
         # centralizzata
-        #print(x.dtype)
         with no_grad():
-            #print(self.log_soft.__call__)
             log_probs = self.log_soft(x)._data
-            #print(log_probs.dtype)
 
         # se l'utente vuole azzerare il gradiente associato ad una classe
         if self.ignore_index != -100:
@@ -162,13 +160,12 @@ class CrossEntropyLoss:
                     "the target tensor or else will be casted to the default "
                     "dtype of the library)."
                 )
-            
+
+            # mi serve come Tensor perche' nella reduction faccio mask.sum()
             mask = Tensor(target._data != self.ignore_index, device=target.device, dtype=int32)
             # sostituisco gli indici da ignorare con 0 per evitare 
             # IndexErrors o errori silenti (dovuti all'autogestione di np/cp)
             # durante l'indexing su log_prob_x
-            # occhio: qua puo' partire type promotion se passi dei target
-            # float per svista
             safe_target = target._data * mask._data
         else:
             mask=None
@@ -180,16 +177,15 @@ class CrossEntropyLoss:
 
         # termine di smoothing (media su tutte le classi)
         if self.eps > 0.0:
-            #smooth_loss = -log_probs.mean(dim=-1)
             smooth_loss = -x._device.mean(log_probs, axis=-1)
-            loss = Tensor(nll_loss*(1 - self.eps) + self.eps*smooth_loss)
+            loss = nll_loss*(1 - self.eps) + self.eps*smooth_loss
         else:
-            loss = Tensor(nll_loss)
+            loss = nll_loss
 
         if mask is not None:
-            loss *= mask
-
-
+            loss *= mask._data
+        
+        loss = Tensor(loss)
         loss.register_backward_if_needed(
             back_op.CrossEntropyLossBackward,
             x, log_probs, safe_target,

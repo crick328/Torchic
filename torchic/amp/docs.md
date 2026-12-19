@@ -30,3 +30,14 @@ ricastare lo stesso identico tensore ad ogni forward (amp_cache)
 E' stato difficile da impostare bene... Questa e' la soluzione migliore
 che ho trovato per non avere overhead ad AMP spento, per non dover decorare
 tutte le funzioni e per mantenere la sicurezza (niente eval())
+
+
+# Come scrivere una funzione che vuole sfruttare autocast
+Ci sono due strade: implementare una funzione tramite i ._data, oppure usando i miei tensori (senza autograd se ho backward ad hoc).
+
+Nel primo caso, l'intera funzione deve essere wrappata da autocast (pensa a Softmax).
+Nel secondo, il casting si applica a livello granulare e wrappare esternamente non serve a nulla (anzi, e' un danno). D'altronde, l'idea era che le primitive rispettavano AMP e in caso tutto cio' che ci creavi sopra si adattava.
+
+Tieni conto che per ora, da come e' strutturata la backward, il tipo di uscita
+del forward dettera' anche il dtype della rispettiva backward function perche'
+fai matchare grad_x al dtype di parent_x! 

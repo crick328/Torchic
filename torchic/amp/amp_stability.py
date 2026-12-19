@@ -19,8 +19,9 @@ BASIC_OPS = {
         '*', '*=', 'mul',
         # matrix op
         '@', 'matmul', 'dot', 'conv',
-        'pooling', 'max', 'maximum'
+        'pooling', 'max', 'maximum',
         # si puo' aggiungere relu, gelu e layernom se scritte in modo stabile
+        
     },
     "critical": {
         'log', 'sqrt',
@@ -29,7 +30,7 @@ BASIC_OPS = {
         # trig
         'sin', 'cos', 'tan', 'arcsin', 'arccos', 'arctan', 'tanh',
         # exponentials (risk of overflow)
-        '**', 'pow', 'exp',
+        '**', 'pow', 'power', 'exp',
         # reductions
         'var', 'std', 'mean', 'sum'
         # softmax ci vuole a prescindere, anche se scritta in modo stabile
@@ -37,7 +38,9 @@ BASIC_OPS = {
         # cross entropy
     },
     "ignore": {
-        'register_backward_if_needed', 'ascontiguousarray', 'print'
+        'register_backward_if_needed', 'ascontiguousarray', 'print',
+        '_promote_to_tensor', 'RuntimeError', 'clone', 'size', 'squeeze',
+        'to'
     },
     "mixed_precision": {
         # lista di operazioni che vorresti eseguire a precisione ridotta.

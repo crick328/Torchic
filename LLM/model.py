@@ -10,6 +10,7 @@ from torchic.nn.initializers import normal
 from torchic.nn.module import Module, ModuleList
 from torchic import Tensor
 from torchic.tools.helpers import tril, ones
+from torchic.dtypes import float16
 
 
 # a sto punto, dentro Models, farei una cartella Transformer
@@ -88,17 +89,25 @@ class LanguageTransformer(Module):
         mask = self.causal_mask[:, :, :S, :S]
 
         if pad_mask is not None:
-            mask &= pad_mask.view(B, 1, 1, S)
+            # NO! 'mask' e' una vista, percio' modifica self.causal_mask!
+            #mask &= pad_mask.view(B, 1, 1, S)
+            mask = mask & pad_mask.view(B, 1, 1, S)
 
         
         x = self.embeddings(x)
+        # embeddings e' safe 2, ma x e' float32...
+        #assert x.dtype == float16, x.dtype
         x *= self.embedding_dim_sqrt      # per ora lo lascio
+        #assert x.dtype == float16
         x = self.positional_encoding(x)
+        #assert x.dtype == float16
 
         for layer in self.layers.modules:
             #x = layer(x, x, mask, mask)
             x = layer(x, mask)
+            #assert x.dtype == float16
         x = self.norm(x)
+        #assert x.dtype == float16
 
         # weight tying: riciclo la matrice di embedding per riproiettare
         # i vettori nello spazio dei tokens

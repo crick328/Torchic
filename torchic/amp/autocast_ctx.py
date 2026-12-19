@@ -1,5 +1,5 @@
 from torchic.settings import CUPY_AVAILABLE, get_default_device
-from torchic.amp.wrappers import wrapper_single_param, wrapper_double_param, wrapper_act_funct, generic_wrapper
+from torchic.amp.wrappers import wrapper_single_param, wrapper_double_param, wrapper_act_funct, wrapper_loss_funct, generic_wrapper
 from torchic.amp.amp_stability import blacklist, whitelist, to_lower_precision
 import operator
 import inspect
@@ -90,13 +90,22 @@ class autocast:
 
             # se una funzione e' in graylist non la wrappo nemmeno
 
+            # problema: parametro self. Certe volte non va contato (serve
+            # solo per passare la classe, come nelle ActFunct), altre volte
+            # e' invece un tensore che fa parte dell'operazione (come
+            # accade in Tensor.__add__(self, other) per es.).
+            # La discriminante che me lo fa capire e' se il metodo
+            # e' la call di classe o un'altra funzione
+            num_params = len(inspect.signature(funct).parameters)
             if funct_name.endswith("__call__"):
-                # e' la call di una classe, quindi ActivationFunction o
-                # al massimo di un Linear
-                wrapper = wrapper_act_funct(funct, safeness)
+                # e' la call di una classe, quindi ActivationFunction,
+                # Linear (al momento non presenti) o una LossFunction
+                match num_params-1:
+                    case 1:
+                        wrapper = wrapper_act_funct(funct, safeness)
+                    case 2:
+                        wrapper = wrapper_loss_funct(funct, safeness)
             else:
-                num_params = len(inspect.signature(funct).parameters)
-
                 match num_params:
                     case 1:
                         wrapper = wrapper_single_param(funct, safeness)

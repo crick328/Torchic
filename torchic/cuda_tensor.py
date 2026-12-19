@@ -65,10 +65,11 @@ class Tensor:
         '''
         self._data, self._device = self._fast_init(data, device, dtype)
         # il grad di un tensore intero non ha senso
-        if requires_grad and self._data.dtype.kind != 'f':
+        if requires_grad and self._data.dtype.kind not in ('f', 'c', 'V'):
             raise RuntimeError(
                 "Si puo' richiedere l'aggiornamento dei gradienti "
-                "solo per tensors con dtype float o complex."
+                "solo per tensors con dtype float o complex. " \
+                f"Received {self._data.dtype.kind} instead"
             )
         
         self._requires_grad = requires_grad
@@ -195,6 +196,10 @@ class Tensor:
                 ".T is usable only on 2D tensors."
             )
         return self.transpose(0,1)
+
+    @property
+    def nbytes(self) -> int:
+        return self._data.nbytes
     
 
     # definisco i setter
@@ -449,7 +454,8 @@ class Tensor:
         `min_value` and `max_value`.
         '''
         output = Tensor(self._device.clip(self._data, min_value, max_value))
-
+        # in backward mi basta conoscere le posizioni clampate, percio' memorizzo
+        # una maschera booleanaa anziche' l'intero tensore e risparmio memoria
         output.register_backward_if_needed(back_op.ClampBackward, self, min_value, max_value)
         return output
 
@@ -553,7 +559,8 @@ class Tensor:
         
         output.register_backward_if_needed(back_op.AddBackward, self, other)
         return output
-    
+
+    @autocast_operation
     def __iadd__(self, other: Any) -> 'Tensor':
         # PyTorch non permette operazioni in-place su 
         # metodo sperimentale
@@ -570,6 +577,7 @@ class Tensor:
         output.register_backward_if_needed(back_op.AddBackward, self, other)
         return output
 
+    @autocast_operation
     def __sub__(self, other: 'Tensor') -> 'Tensor':
         output = Tensor(self._data - other._data)   
 
@@ -583,13 +591,15 @@ class Tensor:
         output.register_backward_if_needed(back_op.SubBackward, other, self)
         return output
 
-    
+
+    @autocast_operation
     def __mul__(self, other: 'Tensor') -> 'Tensor':
         output = Tensor(self._data * other._data)
 
         output.register_backward_if_needed(back_op.MulBackward, self, other)
         return output
-    
+
+    @autocast_operation
     def __imul__(self, other: Any) -> 'Tensor':
         # FUNZIONE USATA IN DROPOUT()!!
         if self.is_leaf and self.requires_grad:
@@ -605,11 +615,23 @@ class Tensor:
         #print(output.data is self.data) True
         output.register_backward_if_needed(back_op.MulBackward, self_clone, other)
         return output
-    
+
+    @autocast_operation
     def __truediv__(self, other: 'Tensor') -> 'Tensor':
         output = Tensor(self._data / other._data)
             
         output.register_backward_if_needed(back_op.DivBackward, self, other)
+        return output
+
+    def __rtruediv__(self, other: int):
+        # se e' un'operazione tra tensori, dovrebbe essere chiamata prima
+        # dal tensore di partenza, percio' mi aspetto venga chiamata
+        # solo da non tensori
+        assert not isinstance(other, Tensor)
+        output = Tensor(other / self._data)
+
+        # mi pare che qua l'ordine dei ctx sia importante
+        output.register_backward_if_needed(back_op.DivBackward, Tensor(other), self)
         return output
     
     def __neg__(self) -> 'Tensor':
@@ -618,7 +640,8 @@ class Tensor:
 
         output.register_backward_if_needed(back_op.NegBackward, self)
         return output
-    
+
+    @autocast_operation
     def __pow__(self, exponent: int) -> 'Tensor':
         output = Tensor(self._device.power(self._data, exponent))
 
@@ -628,6 +651,7 @@ class Tensor:
     # ----- REDUCTION FUNCTIONS -----
     
     # NOTE: la backward NON supporta piu' axis!
+    @autocast_operation
     def sum(self, dim: int=None, keepdim: bool=False) -> 'Tensor':
         """
         return: sum of data as scalar Tensor object
@@ -680,7 +704,8 @@ class Tensor:
 
         output.register_backward_if_needed(back_op.MeanBackward, self, dim, keepdim)
         return output
-    
+
+    @autocast_operation
     def var(self, dim: int=None, keepdim=False, unbiased=True):
         mean = self._data - self._data.mean(axis=dim, keepdims=True)
         n = self._device.size(self._data, dim)
@@ -703,6 +728,7 @@ class Tensor:
         '''
         return self.var(dim, keepdim, unbiased).sqrt()
 
+    @autocast_operation
     def std(self, dim: int=None, keepdim=False, unbiased=True):
         '''
         Returns standard deviation calculated with Bessel's correction
@@ -884,6 +910,11 @@ class Tensor:
                 raise ValueError(f"No match for args {args}")
 
         if inplace:
+            if self._requires_grad == True:
+                raise RuntimeError(
+                    ".to(..., inplace=True) can be called only if self has" \
+                    ".requires_grad=False, otherwise its not differentiable." \
+                )
             self._data, self._device = Tensor._fast_init(self._data, device, dtype)
             return self
         

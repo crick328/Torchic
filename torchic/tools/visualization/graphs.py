@@ -15,8 +15,8 @@ if VISUAL_AVAILABLE:
 class Node:
     def __init__(self, grad_fn, output_info=None, grad_info=None, is_leaf=False, requires_grad=False, max_ref_count=None, next_functions=None) -> None:
         self.grad_fn = grad_fn
-        self.fwd_info = output_info
-        self.in_grad_info = grad_info
+        self.fwd_out = output_info
+        self.bwd_in = grad_info
         self.is_leaf = is_leaf
         self.requires_grad = requires_grad
         self.max_ref_count = max_ref_count
@@ -26,8 +26,8 @@ class Node:
     def __eq__(self, other):
         if isinstance(other, Node):
             return (self.grad_fn == other.grad_fn and
-                    self.fwd_info == other.fwd_info and
-                    self.in_grad_info == other.in_grad_info and
+                    self.fwd_out == other.fwd_out and
+                    self.bwd_in == other.bwd_in and
                     self.is_leaf == other.is_leaf and
                     self.requires_grad == other.requires_grad and
                     self.max_ref_count == other.max_ref_count and
@@ -37,7 +37,7 @@ class Node:
 
     def __hash__(self):
         return hash(
-            (self.grad_fn, self.fwd_info, self.in_grad_info, 
+            (self.grad_fn, self.fwd_out, self.bwd_in, 
              self.is_leaf, self.requires_grad, self.max_ref_count,
              self.next_functions
             )
@@ -65,6 +65,8 @@ def dummy_backward(root_tensor):
 
             if grad is not None:
                 grad_info = get_info(grad)
+                if grad.dtype != tensor.dtype:
+                    grad_info = grad_info + f" → {tensor.dtype}"
             else:
                 grad_info = None
 
@@ -129,6 +131,10 @@ def dummy_backward(root_tensor):
 
                     # stesso append della backward
                     if parent_grad is not None:
+                        # come in backward,
+                        #  mi assicuro che grad e tensor abbiano lo stesso dtype
+                        if parent_grad.dtype != parent.dtype:
+                            parent_grad = parent_grad.astype(parent.dtype, copy=False)
                         substack.append((parent, parent_grad))
             tensor._grad_fn=None
 
@@ -182,7 +188,7 @@ def draw_graph(root_tensor: Tensor, format='png', rankdir='TB', complete_format=
     for node in nodes:
         dot.node(
             name=str(id(node)),
-            label=_create_label([f"{key}: {value}" for key, value in node.__dict__.items()]) if complete_format else f"{node.grad_fn} {node.in_grad_info}",
+            label=_create_label([f"{key}: {value}" for key, value in node.__dict__.items()]) if complete_format else f"{node.grad_fn} {node.bwd_in}",
             shape="record", #"box" if not node.backward else "record",
             #fillcolor="olivedrab3" if not node.is_leaf else "violetred2" if not node.backward else "steelblue2",
             #fillcolor="olivedrab3" if not node.is_leaf else "steelblue2",
@@ -220,7 +226,10 @@ def draw_graph(root_tensor: Tensor, format='png', rankdir='TB', complete_format=
 def _format_next_functs(tensor: Tensor):
     f_string = "[ <BR/>"
 
-    for elem in tensor.grad_fn.next_elems():
+    for elem in tensor.grad_fn.parents():
+        # se ha un solo parent (potrei anche mettere un break)
+        if elem is None:
+            continue
         f_string += f"{elem.grad_fn}<BR/>"
     return f"{f_string} ]"
 
